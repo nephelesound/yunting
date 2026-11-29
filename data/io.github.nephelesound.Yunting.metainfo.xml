@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.42" date="2026-11-29">
+      <description>
+        <p>Downloaded songs are now saved to your Music folder as "Artist - Title", with title, artist, album and cover art embedded, so other players and music libraries can use them. The folder can be changed from the Downloads page. Songs downloaded earlier stay where they are and keep playing offline.</p>
+        <p xml:lang="zh_CN">下载的歌改存进「音乐」文件夹，按「歌手 - 歌名」命名，并写入歌名、歌手、专辑和封面，其他播放器和音乐库可以直接使用。可以在「本地下载」页更换文件夹。以前下载的歌留在原处，照常离线播放。</p>
+      </description>
+    </release>
     <release version="0.6.41" date="2026-11-29">
       <description>
         <p>Stops rewriting the whole settings file every second during playback: the playback position is now saved only on quit. Music videos and animated covers use hardware decoding when the system supports it.</p>
