@@ -178,7 +178,8 @@ yunting_add_sdk_test(listen_together sdk/listen_together.h sdk/listen_together.c
     sdk/user_vip.h sdk/user_vip.cpp)
 yunting_add_sdk_test(download sdk/download.h sdk/download.cpp
     sdk/track.h sdk/track.cpp sdk/track_service.h sdk/track_service.cpp
-    downloadmanager.h downloadmanager.cpp downloadpaths.h)
+    downloadmanager.h downloadmanager.cpp downloadpaths.h audiotags.h audiotags.cpp)
+target_link_libraries(download PRIVATE TagLib::tag Qt6::Concurrent)
 yunting_add_sdk_test(search_default sdk/search_default.h sdk/search_default.cpp)
 yunting_add_sdk_test(pendant sdk/pendant.h sdk/pendant.cpp)
 yunting_add_sdk_test(friend_listening sdk/friend_listening.h sdk/friend_listening.cpp

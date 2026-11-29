@@ -37,6 +37,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QQmlApplicationEngine>
+#include <QPointer>
 #include <QSet>
 #include <qqml.h>
 #include <QStandardPaths>
@@ -935,8 +936,12 @@ int runGui(const CommandLine &cli, QApplication &app, Backend &backend)
     // 放在这里而不是开头：之前构造的 Store / CookieVault / 图片缓存已拿到不带组织名的 XDG 路径。
     const QString imageCacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/images";
     app.setOrganizationName(QStringLiteral("."));
-    // 下载文件用 AppDataLocation；必须在组织/应用名设好之后构造。
+    // 下载索引用 AppDataLocation；必须在组织/应用名设好之后构造。
     DownloadManager downloads(&client);
+    // audio 比 downloads 活得久（在 main 里），所以经 QPointer 查
+    audio.setLocalFiles([downloads = QPointer(&downloads)](qint64 songId) {
+        return downloads ? downloads->localPath(static_cast<double>(songId)) : QString();
+    });
     // MV 画面：libmpv 渲染进 QML；原型与截图不注册这个类型，MvPage 退回内置替身
     qmlRegisterType<MvVideo>("org.nephelesound.yunting", 1, 0, "MvVideo");
     QQmlApplicationEngine engine;

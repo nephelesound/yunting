@@ -75,6 +75,8 @@ public:
     void setScrobbleMode(const QString &mode);
     // 收听上报默认关闭；显式允许写入（--allow-write）或界面启动时打开
     void setScrobblingAllowed(bool allowed) { m_scrobblingAllowed = allowed; }
+    // 歌曲 id → 已下载的本地文件（没有时空串）；有就不再取播放地址。界面启动时接上 DownloadManager
+    void setLocalFiles(std::function<QString(qint64)> lookup) { m_localFile = std::move(lookup); }
 
     void setTrack(const QVariantMap &track);
     void setPlaying(bool playing);
@@ -190,6 +192,7 @@ private:
     QString m_playedLevel;
     int m_playedBitrate = 320000;
     bool m_scrobblingAllowed = false;
+    std::function<QString(qint64)> m_localFile = [](qint64) { return QString(); };
     QString m_scrobbleMode = QStringLiteral("legacy");
     QString m_scrobbleRoundMode;   // 开始时锁定，避免中途切模式导致只发一半
     QString m_scrobbleAccountToken; // 开始时锁定账号，换号后旧轮次不再上报

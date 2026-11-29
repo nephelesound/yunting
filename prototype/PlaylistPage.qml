@@ -172,16 +172,37 @@ ScreenFrame {
                     nameFilters: ["音频文件 (*.mp3 *.flac *.m4a *.aac *.ogg *.opus *.wav *.ape *.wma)"]
                     onAccepted: Source.uploadToCloud(selectedFile)
                 }
-                // 本地下载：文件就在这个文件夹里，交给文件管理器（还没下过时文件夹可能还不存在）
+                // 本地下载：打开文件夹交给文件管理器；更改只影响之后的下载（还没下过时文件夹可能还不存在）
                 Button {
-                    visible: (page.list.folder || "") !== "" && page.list.tracks.length > 0
+                    objectName: "downloadFolder"
+                    visible: String(page.list.folder || "") !== ""
                     implicitHeight: Tokens.height8
                     flat: true
                     icon.name: "folder-open"
                     icon.width: Tokens.iconSm
                     icon.height: Tokens.iconSm
-                    text: "打开文件夹"
-                    onClicked: Qt.openUrlExternally("file://" + page.list.folder)
+                    text: "文件夹"
+                    onClicked: folderMenu.popup(this, 0, height)
+                }
+                Menu {
+                    id: folderMenu
+                    MenuItem {
+                        enabled: page.list.tracks.length > 0
+                        icon.name: "folder-open"
+                        text: "打开文件夹"
+                        onTriggered: Qt.openUrlExternally(page.list.folder)
+                    }
+                    MenuItem {
+                        icon.name: "document-open-folder"
+                        text: "更改文件夹…"
+                        onTriggered: folderDialog.open()
+                    }
+                }
+                FolderDialog {
+                    id: folderDialog
+                    title: "下载的歌存到哪里"
+                    currentFolder: page.list.folder || ""
+                    onAccepted: Source.setDownloadFolder(selectedFolder)
                 }
                 // 分享不要账号，歌单与专辑都有（专辑的 id 在 albumId，listId 是 0）。
                 // 有「更多」（登录后的歌单）就放进它；没有就直接摆出来，不做只有一项的菜单

@@ -481,6 +481,8 @@ QtObject {
     // 自己取消不算失败：DownloadManager 不发 failed，active 里那条消失即可
     function cancelDownload(songId) { if (source.downloads) source.downloads.cancel(songId); }
     function removeDownload(songId) { if (source.downloads) source.downloads.remove(songId); }
+    // 只影响之后的下载：已下好的歌留在原处，照样能放
+    function setDownloadFolder(folderUrl) { if (source.downloads) source.downloads.directory = folderUrl; }
     readonly property Connections _downloads: Connections {
         target: source.downloads
         function onFinished(songId, path) { source.downloadFinished(source.downloadNames[songId] || ""); }

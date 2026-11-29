@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QPointer>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTcpServer>
@@ -21,6 +22,9 @@
 #include <QTimer>
 
 #include <functional>
+
+#include <taglib/fileref.h>
+#include <taglib/tvariant.h>
 
 using namespace ncm::sdk;
 
@@ -128,6 +132,59 @@ class DownloadTest : public QObject {
             .arg(songId, 0, 'f', 0);
     }
 
+    QStringList musicFiles() const
+    {
+        return QDir(m_home.filePath("music")).entryList(QDir::Files);
+    }
+
+    // 下到一半的文件在私有目录里，从不出现在音乐文件夹
+    static QStringList partFiles()
+    {
+        return QDir(yuntingDownloadsDir()).entryList(QStringList{QStringLiteral("*.part")}, QDir::Files);
+    }
+
+    // 最小的合法 FLAC（只有 STREAMINFO）：TagLib 认得，标签能写进去
+    static QByteArray minimalFlac()
+    {
+        QByteArray info(34, '\0');
+        info[0] = 0x10; info[2] = 0x10;   // 最小 / 最大块 4096
+        const quint64 packed = (quint64(44100) << 44) | (quint64(1) << 41) | (quint64(15) << 36);
+        for (int i = 0; i < 8; ++i)
+            info[10 + i] = char(packed >> (56 - 8 * i));
+        return QByteArray("fLaC\x80\x00\x00\x22", 8) + info;
+    }
+
+    // 下载地址 / 音频 / 封面三条路由；封面请求的查询串记在 coverQuery
+    void serveLibrary(double songId, QByteArray *coverQuery = nullptr)
+    {
+        const QString url = audioUrl(*m_api, songId);
+        m_api->handler = [songId, url, coverQuery](const FakeApi::Request &request, QTcpSocket *sock) {
+            if (request.path == "/api/song/enhance/download/url/v1") {
+                FakeApi::respondJson(sock, 200, downloadUrl(songId, url));
+            } else if (request.path.startsWith("/audio/")) {
+                FakeApi::respond(sock, 200, minimalFlac(), "audio/flac");
+            } else if (request.path == "/cover.jpg") {
+                if (coverQuery)
+                    *coverQuery = request.query;
+                FakeApi::respond(sock, 200, QByteArray("\xff\xd8\xff\xe0" "fakejpeg", 12), "image/jpeg");
+            } else {
+                FakeApi::respond(sock, 404, "not found", "text/plain");
+            }
+        };
+    }
+
+    QVariantMap libraryTrack(double songId) const
+    {
+        return QVariantMap{
+            {"id", songId},
+            {"name", "晴天"},
+            {"artist", "歌手甲 / 歌手乙"},
+            {"album", "叶惠美"},
+            {"cover", QStringLiteral("http://127.0.0.1:%1/cover.jpg?param=120y120").arg(m_api->serverPort())},
+            {"dur", 269.0},
+        };
+    }
+
     static QJsonObject downloadUrl(double songId, const QString &url)
     {
         return QJsonObject{
@@ -147,6 +204,12 @@ private slots:
     {
         qputenv("XDG_DATA_HOME", m_home.filePath("data").toUtf8());
         qputenv("XDG_CACHE_HOME", m_home.filePath("cache").toUtf8());
+        // 下载写进「音乐」文件夹：指到临时目录，测试碰不到真实的 ~/Music
+        qputenv("XDG_CONFIG_HOME", m_home.filePath("config").toUtf8());
+        QVERIFY(QDir().mkpath(m_home.filePath("config")));
+        QFile dirs(m_home.filePath("config/user-dirs.dirs"));
+        QVERIFY(dirs.open(QIODevice::WriteOnly));
+        dirs.write("XDG_MUSIC_DIR=\"" + m_home.filePath("music").toUtf8() + "\"\n");
         qputenv("YUNTING_KEYCHAIN_SERVICE", "yunting-test");
     }
 
@@ -154,6 +217,8 @@ private slots:
     {
         qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
         QDir(yuntingDownloadsDir()).removeRecursively();
+        QDir(m_home.filePath("music")).removeRecursively();
+        QSettings().remove(QStringLiteral("downloads"));
 
         m_api = new FakeApi(this);
         QVERIFY(m_api->listen(QHostAddress::LocalHost));
@@ -201,6 +266,169 @@ private slots:
         DownloadManager reloaded(m_client);
         QCOMPARE(reloaded.downloads().size(), 1);
         QCOMPARE(reloaded.downloads().at(0).toMap().value("dur").toDouble(), 269.0);
+    }
+
+    void savesTaggedFileNamedAfterArtistAndTitle()
+    {
+        const double songId = 920001;
+        QByteArray coverQuery;
+        serveLibrary(songId, &coverQuery);
+
+        DownloadManager manager(m_client);
+        QCOMPARE(manager.directory(), QUrl::fromLocalFile(m_home.filePath("music")));
+        QSignalSpy finished(&manager, &DownloadManager::finished);
+        manager.downloadTrack(libraryTrack(songId));
+        QVERIFY(waitFor([&] { return finished.count() > 0; }));
+
+        // 歌手之间的 " / " 不能成为路径分隔符
+        const QString expected = m_home.filePath(QStringLiteral("music/歌手甲 歌手乙 - 晴天.flac"));
+        QCOMPARE(finished.at(0).at(1).toString(), expected);
+        QCOMPARE(manager.localPath(songId), expected);
+        QCOMPARE(musicFiles(), QStringList{QFileInfo(expected).fileName()});
+        // 列表用的小图换成 1000 见方
+        QCOMPARE(coverQuery, QByteArray("param=1000y1000"));
+
+        TagLib::FileRef file(expected.toLocal8Bit().constData());
+        QVERIFY(!file.isNull());
+        QCOMPARE(QString::fromStdString(file.tag()->title().to8Bit(true)), QStringLiteral("晴天"));
+        QCOMPARE(QString::fromStdString(file.tag()->artist().to8Bit(true)), QStringLiteral("歌手甲 / 歌手乙"));
+        QCOMPARE(QString::fromStdString(file.tag()->album().to8Bit(true)), QStringLiteral("叶惠美"));
+        const auto pictures = file.complexProperties("PICTURE");
+        QCOMPARE(pictures.size(), 1u);
+        QCOMPARE(pictures.front()["mimeType"].toString(), TagLib::String("image/jpeg"));
+    }
+
+    void nameClashKeepsTheOtherFile()
+    {
+        const double songId = 920002;
+        serveLibrary(songId);
+        const QString theirs = m_home.filePath(QStringLiteral("music/歌手甲 歌手乙 - 晴天.flac"));
+        QVERIFY(QDir().mkpath(m_home.filePath("music")));
+        QFile other(theirs);
+        QVERIFY(other.open(QIODevice::WriteOnly));
+        other.write("not ours");
+        other.close();
+
+        DownloadManager manager(m_client);
+        QSignalSpy finished(&manager, &DownloadManager::finished);
+        manager.downloadTrack(libraryTrack(songId));
+        QVERIFY(waitFor([&] { return finished.count() > 0; }));
+
+        QCOMPARE(manager.localPath(songId),
+                 m_home.filePath(QStringLiteral("music/歌手甲 歌手乙 - 晴天 (920002).flac")));
+        QVERIFY(other.open(QIODevice::ReadOnly));
+        QCOMPARE(other.readAll(), QByteArray("not ours"));
+    }
+
+    void changedDirectoryTakesNewDownloadsOnly()
+    {
+        const double first = 920003;
+        serveLibrary(first);
+        DownloadManager manager(m_client);
+        QSignalSpy finished(&manager, &DownloadManager::finished);
+        manager.downloadTrack(libraryTrack(first));
+        QVERIFY(waitFor([&] { return finished.count() == 1; }));
+        const QString firstPath = manager.localPath(first);
+
+        const QString elsewhere = m_home.filePath("elsewhere");
+        manager.setDirectory(QUrl::fromLocalFile(elsewhere));
+        QCOMPARE(manager.directory(), QUrl::fromLocalFile(elsewhere));
+        const double second = 920004;
+        serveLibrary(second);
+        QVariantMap track = libraryTrack(second);
+        track.insert("name", "七里香");
+        manager.downloadTrack(track);
+        QVERIFY(waitFor([&] { return finished.count() == 2; }));
+
+        QVERIFY(manager.localPath(second).startsWith(elsewhere + QLatin1Char('/')));
+        QCOMPARE(manager.localPath(first), firstPath);
+        // 选择存进配置文件，下次启动还在
+        QCOMPARE(DownloadManager(m_client).directory(), QUrl::fromLocalFile(elsewhere));
+        // 回到默认时不把默认路径写死：系统「音乐」文件夹以后变了也跟着变
+        manager.setDirectory(QUrl());
+        QCOMPARE(manager.directory(), QUrl::fromLocalFile(m_home.filePath("music")));
+        QVERIFY(!QSettings().contains(QStringLiteral("downloads/directory")));
+        QDir(elsewhere).removeRecursively();
+    }
+
+    void legacyRecordPlaysFromItsRecordedPath()
+    {
+        // 0.6.41 及以前的下载：文件按 id 命名，放在数据目录里；记录里的 path 指向它
+        const double songId = 920005;
+        QVERIFY(QDir().mkpath(yuntingDownloadsDir()));
+        const QString legacy = yuntingDownloadsDir() + QStringLiteral("/920005.flac");
+        QFile audio(legacy);
+        QVERIFY(audio.open(QIODevice::WriteOnly));
+        audio.write("abcd");
+        audio.close();
+        QFile index(yuntingDownloadsDir() + QStringLiteral("/downloads.json"));
+        QVERIFY(index.open(QIODevice::WriteOnly));
+        index.write(QJsonDocument(QJsonArray{QJsonObject{
+                                      {"id", songId}, {"name", "旧下载"}, {"path", legacy},
+                                  }})
+                        .toJson(QJsonDocument::Compact));
+        index.close();
+
+        DownloadManager manager(m_client);
+        QVERIFY(manager.isDownloaded(songId));
+        QCOMPARE(manager.localPath(songId), legacy);
+        manager.remove(songId);
+        QVERIFY(!QFile::exists(legacy));
+        QVERIFY(manager.downloads().isEmpty());
+    }
+
+    void cancelWhileFetchingCoverLeavesNoFile()
+    {
+        const double songId = 920007;
+        const QString url = audioUrl(*m_api, songId);
+        bool coverAsked = false;
+        m_api->handler = [&coverAsked, songId, url](const FakeApi::Request &request, QTcpSocket *sock) {
+            if (request.path == "/api/song/enhance/download/url/v1")
+                FakeApi::respondJson(sock, 200, downloadUrl(songId, url));
+            else if (request.path.startsWith("/audio/"))
+                FakeApi::respond(sock, 200, minimalFlac(), "audio/flac");
+            else if (request.path == "/cover.jpg")
+                coverAsked = true;   // 不回：封面一直在路上
+            else
+                FakeApi::respond(sock, 404, "not found", "text/plain");
+        };
+        DownloadManager manager(m_client);
+        QSignalSpy finished(&manager, &DownloadManager::finished);
+        manager.downloadTrack(libraryTrack(songId));
+        QVERIFY(waitFor([&] { return coverAsked; }));
+        QCOMPARE(manager.active().size(), 1);   // 取封面仍算在途
+
+        manager.cancel(songId);
+        QVERIFY(manager.active().isEmpty());
+        QVERIFY(musicFiles().isEmpty());
+        QVERIFY(partFiles().isEmpty());
+        QTest::qWait(50);
+        QCOMPARE(finished.count(), 0);
+        QVERIFY(manager.downloads().isEmpty());
+    }
+
+    void unreadableAudioStillCompletes()
+    {
+        // 标签写不进去（格式认不出）不算失败：文件照样存下、能放
+        const double songId = 920006;
+        const QString url = audioUrl(*m_api, songId);
+        m_api->handler = [songId, url](const FakeApi::Request &request, QTcpSocket *sock) {
+            if (request.path == "/api/song/enhance/download/url/v1")
+                FakeApi::respondJson(sock, 200, downloadUrl(songId, url));
+            else if (request.path.startsWith("/audio/"))
+                FakeApi::respond(sock, 200, "abcd", "audio/flac");
+            else
+                FakeApi::respond(sock, 404, "not found", "text/plain");
+        };
+        DownloadManager manager(m_client);
+        QSignalSpy finished(&manager, &DownloadManager::finished);
+        QSignalSpy failed(&manager, &DownloadManager::failed);
+        manager.downloadTrack(libraryTrack(songId));   // 封面 404
+        QVERIFY(waitFor([&] { return finished.count() > 0; }));
+        QCOMPARE(failed.count(), 0);
+        QFile file(manager.localPath(songId));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("abcd"));
     }
 
     void legacyRecordWithoutDurationLoadsZero()
@@ -432,7 +660,7 @@ private slots:
         // 用户自己取消不是失败：调用方已知道结果，不能再收到 failed
         QCOMPARE(failed.count(), 0);
         QVERIFY(manager.downloads().isEmpty());
-        QVERIFY(!QFile::exists(manager.localPath(songId)));
+        QVERIFY(musicFiles().isEmpty());
     }
 
     void activeListShowsDownloadBeforeUrlAnswer()
@@ -558,12 +786,8 @@ private slots:
         QCOMPARE(failed.count(), 0);
         QCOMPARE(finished.count(), 0);
         QVERIFY(manager.downloads().isEmpty());
-        QVERIFY(!QFile::exists(manager.localPath(songId)));
-        QVERIFY(QDir(manager.directory())
-                    .entryList(QStringList{QString::number(static_cast<qint64>(songId))
-                                           + QStringLiteral(".*")},
-                               QDir::Files)
-                    .isEmpty());
+        QVERIFY(musicFiles().isEmpty());
+        QVERIFY(partFiles().isEmpty());
     }
 
     void cancelWhileResolvingDetailsSendsNoUrlRequest()
@@ -616,7 +840,7 @@ private slots:
         QCOMPARE(failed.count(), 0);
         QCOMPARE(finished.count(), 0);
         QVERIFY(manager.downloads().isEmpty());
-        QVERIFY(!QFile::exists(manager.localPath(songId)));
+        QVERIFY(musicFiles().isEmpty());
     }
 
     void activeListUpdatesNameWhenDetailsResolve()

@@ -14,6 +14,8 @@ finish-args:
   - --socket=wayland
   - --socket=pulseaudio
   - --device=dri
+  # 下载的歌默认存进「音乐」文件夹；选到别处时经文件选择门户授权
+  - --filesystem=xdg-music
   # MPRIS：服务名是 org.mpris.MediaPlayer2.<applicationName>
   - --own-name=org.mpris.MediaPlayer2.yunting
   # 登录凭据由 libsecret 经 org.freedesktop.portal.Secret 存在应用自己的钥匙环里，

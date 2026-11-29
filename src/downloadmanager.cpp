@@ -1,5 +1,6 @@
 #include "downloadmanager.h"
 
+#include "audiotags.h"
 #include "downloadpaths.h"
 #include "ncmclient.h"
 #include "sdk/download.h"
@@ -7,6 +8,8 @@
 #include "sdk/track_service.h"
 
 #include <QDateTime>
+#include <QDebug>
+#include <QFutureWatcher>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -15,13 +18,19 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QSaveFile>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QUrl>
 #include <algorithm>
 #include <utility>
 
 namespace {
 constexpr int DownloadTimeoutMs = 30 * 1000;
+constexpr int CoverTimeoutMs = 10 * 1000;
+const QString DirectoryKey = QStringLiteral("downloads/directory");
 
 qint64 variantId(const QVariant &value)
 {
@@ -41,35 +50,109 @@ QVariantMap normalizeTrack(const QVariantMap &track)
     meta.insert(QStringLiteral("dur"), track.value(QStringLiteral("dur")).toDouble());
     return meta;
 }
+
+QString defaultDirectory()
+{
+    const QString music = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+    return music.isEmpty() ? QDir::homePath() : music;
+}
+
+QString safeExtension(const QString &type)
+{
+    QString ext = type.toLower();
+    if (ext.startsWith(u'.'))
+        ext.remove(0, 1);
+    for (QChar c : std::as_const(ext)) {
+        if (!c.isLetterOrNumber())
+            return QStringLiteral("mp3");
+    }
+    return ext.isEmpty() ? QStringLiteral("mp3") : ext;
+}
+
+// 「歌手 - 歌名」：去掉文件系统与常见文件管理器不接受的字符（歌手之间的 " / " 也在内），
+// 去掉开头的点（否则成了隐藏文件），按 UTF-8 字节截到 200 以内（多数文件系统上限 255）
+QString libraryBaseName(const QVariantMap &meta)
+{
+    const QString name = meta.value(QStringLiteral("name")).toString().trimmed();
+    const QString artist = meta.value(QStringLiteral("artist")).toString().trimmed();
+    QString base = artist.isEmpty() || name.isEmpty() ? artist + name : artist + QStringLiteral(" - ") + name;
+    static const QRegularExpression unsafe(QStringLiteral("[\\\\/:*?\"<>|\\x00-\\x1f]"));
+    base.replace(unsafe, QStringLiteral(" "));
+    base = base.simplified();
+    while (base.startsWith(u'.'))
+        base.remove(0, 1);
+    while (base.toUtf8().size() > 200)
+        base.chop(base.size() >= 2 && base.back().isLowSurrogate() ? 2 : 1);   // 不切开 emoji 这类代理对
+    return base.trimmed();
+}
+
+// 新文件的完整路径：「歌手 - 歌名.ext」空着就用它；被占了（同名的另一首歌、或用户自己的文件）
+// 就在名字里带上歌曲 id。带 id 的名字若已存在，那只能是同一首歌以前的文件，可以替换
+QString libraryPath(const QString &directory, const QVariantMap &meta, qint64 songId, const QString &ext)
+{
+    const QDir dir(directory);
+    const QString base = libraryBaseName(meta);
+    const QString id = QString::number(songId);
+    const QString plain = dir.filePath(base + QLatin1Char('.') + ext);
+    if (base.isEmpty())
+        return dir.filePath(id + QLatin1Char('.') + ext);
+    if (!QFileInfo::exists(plain))
+        return plain;
+    return dir.filePath(base + QStringLiteral(" (") + id + QStringLiteral(").") + ext);
+}
+
+// 在工作线程里跑：写标签，再把 .part 搬进音乐文件夹（不同文件系统时 rename 退回复制，可能要几秒）。
+// 返回最终路径，失败返回空串（.part 已删）。标签写不上不算失败：文件照样能放
+QString moveIntoLibrary(const QString &part, const QString &directory, const QVariantMap &meta,
+                        qint64 songId, const QString &ext, const QByteArray &cover)
+{
+    const TrackTags tags{
+        meta.value(QStringLiteral("name")).toString(),
+        meta.value(QStringLiteral("artist")).toString(),
+        meta.value(QStringLiteral("album")).toString(),
+        cover,
+    };
+    if (!writeTrackTags(part, tags))
+        qWarning() << "download: could not write tags to" << part;
+    QDir().mkpath(directory);
+    const QString target = libraryPath(directory, meta, songId, ext);
+    QFile::remove(target);   // 只会是带 id 的旧文件，见 libraryPath
+    if (!QFile::rename(part, target)) {
+        QFile::remove(part);
+        return {};
+    }
+    return target;
+}
+
+// 封面地址常带着列表用的小尺寸（?param=120y120）；写进文件的要 1000 见方
+QUrl coverUrl(const QString &cover)
+{
+    QString url = cover;
+    url.remove(QRegularExpression(QStringLiteral("\\?.*$")));
+    return QUrl(url + QStringLiteral("?param=1000y1000"));
+}
 } // namespace
 
 DownloadManager::DownloadManager(NcmClient *client, QObject *parent)
-    : QObject(parent), m_client(client), m_network(new QNetworkAccessManager(this))
+    : QObject(parent), m_client(client), m_network(new QNetworkAccessManager(this)),
+      m_chosenDirectory(QSettings().value(DirectoryKey).toString())
 {
-    QDir().mkpath(directory());
+    QDir().mkpath(yuntingDownloadsDir());
     load();
 }
 
 DownloadManager::~DownloadManager()
 {
     // 先清空任务再 abort：abort 可能同步触发 finished，回调不该在析构中再改状态
-    QList<QNetworkReply *> replies;
-    QList<QFile *> files;
-    for (auto it = m_jobs.cbegin(); it != m_jobs.cend(); ++it) {
-        if (it->reply)
-            replies.append(it->reply);
-        if (it->file)
-            files.append(it->file);
-    }
-    m_jobs.clear();
-    for (QNetworkReply *reply : std::as_const(replies)) {
-        reply->disconnect(this);
-        reply->abort();
-    }
-    for (QFile *file : std::as_const(files)) {
-        file->close();
-        file->remove();
-        delete file;
+    const QHash<qint64, Job> jobs = std::exchange(m_jobs, {});
+    for (const Job &job : jobs) {
+        if (job.reply) {
+            job.reply->disconnect(this);
+            job.reply->abort();
+        }
+        delete job.file;
+        if (!job.part.isEmpty())
+            QFile::remove(job.part);
     }
 }
 
@@ -92,9 +175,23 @@ QVariantList DownloadManager::active() const
     return items;
 }
 
-QString DownloadManager::directory() const
+QString DownloadManager::directoryPath() const
 {
-    return yuntingDownloadsDir();
+    return m_chosenDirectory.isEmpty() ? defaultDirectory() : m_chosenDirectory;
+}
+
+void DownloadManager::setDirectory(const QUrl &folder)
+{
+    const QString chosen = folder.isLocalFile() ? QDir::cleanPath(folder.toLocalFile()) : QString();
+    if (chosen == m_chosenDirectory)
+        return;
+    m_chosenDirectory = chosen;
+    QSettings settings;
+    if (chosen.isEmpty())
+        settings.remove(DirectoryKey);
+    else
+        settings.setValue(DirectoryKey, chosen);
+    emit directoryChanged();
 }
 
 int DownloadManager::indexOf(double songId) const
@@ -114,24 +211,16 @@ bool DownloadManager::isDownloaded(double songId) const
 
 QString DownloadManager::localPath(double songId) const
 {
-    return yuntingDownloadedFile(static_cast<qint64>(songId));
-}
-
-QString DownloadManager::safeExtension(const QString &type) const
-{
-    QString ext = type.toLower();
-    if (ext.startsWith(u'.'))
-        ext.remove(0, 1);
-    for (QChar c : std::as_const(ext)) {
-        if (!c.isLetterOrNumber())
-            return QStringLiteral("mp3");
-    }
-    return ext.isEmpty() ? QStringLiteral("mp3") : ext;
+    const int index = indexOf(songId);
+    if (index < 0)
+        return {};
+    const QString path = m_downloads.at(index).toMap().value(QStringLiteral("path")).toString();
+    return !path.isEmpty() && QFileInfo::exists(path) ? path : QString();
 }
 
 void DownloadManager::load()
 {
-    QFile file(directory() + QStringLiteral("/downloads.json"));
+    QFile file(yuntingDownloadsDir() + QStringLiteral("/downloads.json"));
     if (!file.open(QIODevice::ReadOnly))
         return;
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
@@ -153,7 +242,7 @@ void DownloadManager::load()
 
 void DownloadManager::save()
 {
-    QSaveFile file(directory() + QStringLiteral("/downloads.json"));
+    QSaveFile file(yuntingDownloadsDir() + QStringLiteral("/downloads.json"));
     if (!file.open(QIODevice::WriteOnly))
         return;
     file.write(QJsonDocument(QJsonArray::fromVariantList(m_downloads)).toJson(QJsonDocument::Compact));
@@ -267,9 +356,8 @@ void DownloadManager::begin(const QVariantMap &rawTrack, const QString &level, q
         }
 
         const QString ext = safeExtension(info.type);
-        const QString path = directory() + QLatin1Char('/') + QString::number(songId)
-            + QLatin1Char('.') + ext;
-        const QString part = path + QStringLiteral(".part");
+        const QString part = yuntingDownloadsDir() + QLatin1Char('/') + QString::number(songId)
+            + QStringLiteral(".part");
         auto *file = new QFile(part, this);
         if (!file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             delete file;
@@ -290,11 +378,11 @@ void DownloadManager::begin(const QVariantMap &rawTrack, const QString &level, q
 
         it->reply = reply;
         it->file = file;
-        it->finalPath = path;
+        it->part = part;
+        it->ext = ext;
         it->meta.insert(QStringLiteral("size"), static_cast<double>(info.size));
         it->meta.insert(QStringLiteral("type"), ext);
         it->meta.insert(QStringLiteral("md5"), info.md5);
-        it->meta.insert(QStringLiteral("path"), path);
         const QString actualLevel = info.level.isEmpty() ? level : info.level;
         if (it->meta.value(QStringLiteral("level")).toString() != actualLevel) {
             it->meta.insert(QStringLiteral("level"), actualLevel);
@@ -319,47 +407,93 @@ void DownloadManager::begin(const QVariantMap &rawTrack, const QString &level, q
         });
         QObject::connect(reply, &QNetworkReply::finished, this,
                          [this, reply, songId, token] {
+            reply->deleteLater();
             auto it = m_jobs.find(songId);
-            if (it == m_jobs.end() || it->token != token) {
-                reply->deleteLater();
+            if (it == m_jobs.end() || it->token != token)
                 return;
-            }
-            Job job = it.value();
-            m_jobs.erase(it);
-            emit activeChanged();
-            job.file->write(reply->readAll());
-            job.file->close();
-            delete job.file;
-            job.file = nullptr;
+            it->reply = nullptr;
+            it->file->write(reply->readAll());
+            it->file->close();
+            delete std::exchange(it->file, nullptr);
 
+            const QString part = it->part;
             const bool ok = reply->error() == QNetworkReply::NoError
                 && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() < 400
-                && QFileInfo(job.finalPath + QStringLiteral(".part")).size() > 0;
-            reply->deleteLater();
+                && QFileInfo(part).size() > 0;
             if (!ok) {
-                QFile::remove(job.finalPath + QStringLiteral(".part"));
+                QFile::remove(part);
+                dropJob(songId, token);
                 emit failed(songId, QStringLiteral("下载中断，请重试"));
                 return;
             }
-            QFile::remove(job.finalPath);
-            if (!QFile::rename(job.finalPath + QStringLiteral(".part"), job.finalPath)) {
-                emit failed(songId, QStringLiteral("无法保存下载文件"));
-                return;
-            }
-
-            job.meta.insert(QStringLiteral("path"), job.finalPath);
-            job.meta.insert(QStringLiteral("completedAt"),
-                            static_cast<double>(QDateTime::currentSecsSinceEpoch()));
-            QVariantList items = m_downloads;
-            const int index = indexOf(songId);
-            if (index >= 0)
-                items[index] = job.meta;
-            else
-                items.prepend(job.meta);
-            setDownloads(items);
-            emit finished(songId, job.finalPath);
+            fetchCover(songId, token);
         });
     });
+}
+
+// 音频下完后取封面，取不到也照常收尾（只是文件里没有封面）。这一段仍算在途：可以取消，active 里还在
+void DownloadManager::fetchCover(qint64 songId, quint64 token)
+{
+    auto it = m_jobs.find(songId);
+    if (it == m_jobs.end() || it->token != token)
+        return;
+    const QString cover = it->meta.value(QStringLiteral("cover")).toString();
+    if (cover.isEmpty()) {
+        complete(songId, token, {});
+        return;
+    }
+    QNetworkRequest request(coverUrl(cover));
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(CoverTimeoutMs);
+    QNetworkReply *reply = m_network->get(request);
+    it->reply = reply;
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, songId, token] {
+        reply->deleteLater();
+        auto current = m_jobs.find(songId);
+        if (current == m_jobs.end() || current->token != token)
+            return;
+        current->reply = nullptr;
+        const bool ok = reply->error() == QNetworkReply::NoError
+            && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() < 400;
+        complete(songId, token, ok ? reply->readAll() : QByteArray());
+    });
+}
+
+// 标签与搬移在工作线程里做（整份重写或跨盘复制会卡住界面），回来再记进索引。
+// 这一段仍算在途；期间被取消，搬好的文件随之删掉
+void DownloadManager::complete(qint64 songId, quint64 token, const QByteArray &cover)
+{
+    const Job job = m_jobs.value(songId);
+    auto *watcher = new QFutureWatcher<QString>(this);
+    QObject::connect(watcher, &QFutureWatcher<QString>::finished, this,
+                     [this, watcher, songId, token, meta = job.meta] {
+        watcher->deleteLater();
+        const QString path = watcher->result();
+        if (!dropJob(songId, token)) {
+            if (!path.isEmpty())
+                QFile::remove(path);
+            return;
+        }
+        if (path.isEmpty()) {
+            emit failed(songId, QStringLiteral("无法保存下载文件"));
+            return;
+        }
+        QVariantMap record = meta;
+        record.insert(QStringLiteral("path"), path);
+        record.insert(QStringLiteral("completedAt"),
+                      static_cast<double>(QDateTime::currentSecsSinceEpoch()));
+        QVariantList items = m_downloads;
+        const int index = indexOf(songId);
+        if (index >= 0)
+            items[index] = record;
+        else
+            items.prepend(record);
+        setDownloads(items);
+        emit finished(songId, path);
+    });
+    watcher->setFuture(QtConcurrent::run(moveIntoLibrary, job.part, directoryPath(), job.meta,
+                                         songId, job.ext, cover));
 }
 
 bool DownloadManager::dropJob(qint64 songId, quint64 token)
@@ -378,17 +512,15 @@ void DownloadManager::cancel(double songId)
     auto it = m_jobs.find(id);
     if (it == m_jobs.end())
         return;
-    // 三个阶段的清理相同：先去掉在途记录，迟到的回复再按 token 作废。
+    // 各阶段（详情、地址、音频、封面、搬移）的清理相同：先去掉在途记录，迟到的回复再按 token 作废。
     Job job = it.value();
     m_jobs.erase(it);
     emit activeChanged();
     if (job.reply)
         job.reply->abort();
-    if (job.file) {
-        job.file->close();
-        job.file->remove();
-        delete job.file;
-    }
+    delete job.file;
+    if (!job.part.isEmpty())
+        QFile::remove(job.part);
     // 用户自己取消不是失败，不发 failed；调用方看 active 消失即可。
 }
 

@@ -16,7 +16,7 @@ license=('GPL-3.0-or-later' 'MIT' 'Apache-2.0')   # MIT：应用图标（Microso
 depends=(
   qt6-base qt6-declarative mpvqt mpv
   kirigami kirigami-addons kcoreaddons kdbusaddons kwindowsystem ki18n kcolorscheme kconfig kstatusnotifieritem prison
-  qtkeychain-qt6 openssl fontconfig
+  qtkeychain-qt6 openssl fontconfig taglib
   layer-shell-qt   # Wayland 下桌面歌词置顶
   zstd
 )

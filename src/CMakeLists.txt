@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Qml Quick QuickControls2 Network DBus Sql)
+find_package(Qt6 REQUIRED COMPONENTS Core Concurrent Gui Widgets Qml Quick QuickControls2 Network DBus Sql)
 find_package(MpvQt REQUIRED)
 find_package(Qt6Keychain REQUIRED)
 find_package(KF6StatusNotifierItem REQUIRED)
@@ -16,6 +16,7 @@ find_package(KF6ColorScheme REQUIRED)  # 中性配色下的应用色调（colort
 find_package(KF6Config REQUIRED)
 find_package(KF6I18n REQUIRED)         # kirigami-addons 的页面（「关于」）在 QML 里用 i18nd()
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+find_package(TagLib 2 REQUIRED)            # 下载的歌写标签与封面（audiotags.cpp）
 find_package(Fontconfig REQUIRED)        # 中日文回退落在同一款字（uifont.cpp）
 find_package(LayerShellQt QUIET)
 find_package(PkgConfig REQUIRED)
@@ -62,7 +63,7 @@ qt_add_executable(yunting
     main.cpp cli.h cli.cpp
     link_parser.h link_parser.cpp links.h links.cpp
     listentogether.h listentogether.cpp
-    downloadmanager.h downloadmanager.cpp
+    downloadmanager.h downloadmanager.cpp audiotags.h audiotags.cpp
     clouduploader.h clouduploader.cpp
     downloadpaths.h
     ncmclient.h ncmclient.cpp traffic.h traffic.cpp
@@ -123,7 +124,7 @@ target_compile_options(yunting PRIVATE -Wall -Wextra)
 
 target_link_libraries(yunting PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickControls2
-    Qt6::Network Qt6::DBus Qt6::Sql
+    Qt6::Network Qt6::DBus Qt6::Sql Qt6::Concurrent
     MpvQt::MpvQt
     Qt6Keychain::Qt6Keychain
     KF6::StatusNotifierItem
@@ -131,6 +132,7 @@ target_link_libraries(yunting PRIVATE
     KF6::WindowSystem
     yunting_color
     OpenSSL::Crypto
+    TagLib::tag
     Fontconfig::Fontconfig
 )
 if (LayerShellQt_FOUND)
