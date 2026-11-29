@@ -31,6 +31,8 @@ MvVideo::MvVideo(QQuickItem *parent)
     option(QStringLiteral("demuxer-max-back-bytes"), 8 * 1024 * 1024);
     option(QStringLiteral("gapless-audio"), QStringLiteral("weak"));
     option(QStringLiteral("volume"), 80);
+    // libmpv 默认软解；auto-safe 只选与渲染接口能直接互通的硬解（VA-API / NVDEC 等），不行就退回软解
+    option(QStringLiteral("hwdec"), QStringLiteral("auto-safe"));
 
     observeProperty(QStringLiteral("time-pos"), MPV_FORMAT_DOUBLE);
     observeProperty(QStringLiteral("duration"), MPV_FORMAT_DOUBLE);
