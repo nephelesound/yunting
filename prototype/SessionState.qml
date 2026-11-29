@@ -75,7 +75,12 @@ Item {
     Binding { when: persisted.restored; target: saved; property: "queue"; value: JSON.stringify(persisted.player.queue.slice(persisted.windowStart, persisted.windowStart + persisted.maxQueue)) }
     Binding { when: persisted.restored; target: saved; property: "index"; value: persisted.player.index - persisted.windowStart }
     Binding { when: persisted.restored; target: saved; property: "origin"; value: persisted.player.origin }
-    Binding { when: persisted.restored; target: saved; property: "position"; value: Math.floor(persisted.player.engine.position) }
+    // 播放位置只在退出时记：它每秒都变，而 QSettings 每次改动都整份重写配置文件（连同几百 KB 的队列），
+    // 绑定上去就是每秒重写一遍（issue #14）。正常退出与 SIGTERM 都经过 aboutToQuit，Settings 析构时落盘
+    Connections {
+        target: Qt.application
+        function onAboutToQuit() { saved.position = Math.floor(persisted.player.engine.position); }
+    }
     Binding { when: persisted.restored; target: saved; property: "volume"; value: persisted.player.engine.volume }
     Binding { when: persisted.restored; target: saved; property: "muted"; value: persisted.player.engine.muted }
     Binding { when: persisted.restored; target: saved; property: "quality"; value: persisted.player.engine.quality }
