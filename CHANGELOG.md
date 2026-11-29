@@ -2,6 +2,14 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.41] - 2026-11-29
+
+### 修复
+- 播放时每秒都把整个配置文件重写一遍（约 280 KB/s，[#14](https://github.com/nephelesound/yunting/issues/14)）：配置文件里存着播放队列，而播放位置每秒都变，每变一次就要整份重写。现在播放位置只在退出时记一次。感谢 @revonateB0T 的报告与分析（[#15](https://github.com/nephelesound/yunting/pull/15)）。
+
+### 优化
+- MV 和动态封面改用硬件解码（[#16](https://github.com/nephelesound/yunting/issues/16)）；系统不支持时仍用软件解码。
+
 ## [0.6.40] - 2026-11-21
 
 ### 修复

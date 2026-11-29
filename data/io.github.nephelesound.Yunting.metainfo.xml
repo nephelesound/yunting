@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.41" date="2026-11-29">
+      <description>
+        <p>Stops rewriting the whole settings file every second during playback: the playback position is now saved only on quit. Music videos and animated covers use hardware decoding when the system supports it.</p>
+        <p xml:lang="zh_CN">播放时不再每秒重写整个配置文件，播放位置改为只在退出时保存。MV 与动态封面在系统支持时改用硬件解码。</p>
+      </description>
+    </release>
     <release version="0.6.40" date="2026-11-21">
       <description>
         <p>Fixes cloud uploads always failing with an "incomplete upload credentials" error: numeric resource IDs from the service are now read correctly. Files the cloud already has are imported instantly instead of being uploaded again.</p>
