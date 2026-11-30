@@ -2,6 +2,11 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.43] - 2026-11-29
+
+### 修复
+- 在 Plasma 的「渲染后端」里选了 Vulkan 时，MV 只有声音没有画面（[#16](https://github.com/nephelesound/yunting/issues/16)）。KDE 的平台主题会按这个设置改掉云听选定的 OpenGL，而 MV 的播放器只能用 OpenGL 绘制。现在无论系统怎么设置，云听都使用 OpenGL。感谢 @revonateB0T 的报告与复现步骤。
+
 ## [0.6.42] - 2026-11-29
 
 ### 新增

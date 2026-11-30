@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.43" date="2026-11-29">
+      <description>
+        <p>Fixes music videos playing without a picture when Plasma's rendering backend is set to Vulkan.</p>
+        <p xml:lang="zh_CN">修复 Plasma 渲染后端设为 Vulkan 时，MV 只有声音没有画面的问题。</p>
+      </description>
+    </release>
     <release version="0.6.42" date="2026-11-29">
       <description>
         <p>Downloaded songs are now saved to your Music folder as "Artist - Title", with title, artist, album and cover art embedded, so other players and music libraries can use them. The folder can be changed from the Downloads page. Songs downloaded earlier stay where they are and keep playing offline.</p>
