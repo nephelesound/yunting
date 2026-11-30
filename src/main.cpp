@@ -101,9 +101,12 @@ int main(int argc, char *argv[])
     // 桌面歌词与迷你窗是透明的顶层窗口；没有 alpha buffer 时合成器会把透明区域画成黑色。
     // 必须在创建任何 QQuickWindow 之前设置。
     QQuickWindow::setDefaultAlphaBuffer(true);
-    // MV 用 MpvQt 的 MpvAbstractItem 渲染，它只支持 OpenGL；必须在创建第一个窗口前定下
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     QApplication app(argc, argv);
+    // MV 用 MpvQt 的 MpvAbstractItem 渲染，它只支持 OpenGL；必须在创建第一个窗口前定下。
+    // 也必须在 QApplication 之后：KDE 平台主题在构造 QApplication 时按 Plasma 的
+    // 「渲染后端」设置（kdeglobals [QtQuickRendererSettings]）调用 setGraphicsApi，选了 Vulkan
+    // 就会覆盖更早的设置，MV 只有声音没有画面（issue #16）
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     if (plain) {
         if (const auto rc = forwardToRunningInstance())
             return *rc;
