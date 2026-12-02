@@ -2,6 +2,14 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [未发布]
+
+### 修复
+- 修复双人一起听的跨端版本兼容问题：手机可以扫码加入云听创建的房间，云听点击手机好友的私信邀请时也不再因客户端版本过低被拒绝。
+- 修复双人一起听时拖动进度条，另一端不跟随的问题；兼容官方客户端的上一首指令。
+- 双人一起听现在用私信邀请好友，好友加入后会同步房主当前的歌曲和进度。
+- 双人一起听由房主自动切歌；来宾播完或本机播放失败时不会抢先切歌或暂停房主。
+
 ## [0.6.43] - 2026-11-29
 
 ### 修复
@@ -516,6 +524,7 @@
 - 分享：链接、二维码、Telegram 与邮件，以及带封面与歌词的分享图。
 - 「关于」窗口与「复制诊断信息」，方便反馈问题。
 
+[未发布]: https://github.com/nephelesound/yunting/compare/bd4ca7932eb86bb4273b13f4681eb1c2a7dc2d40...master
 [0.6.5]: https://github.com/nephelesound/yunting/compare/v0.6.4...v0.6.5
 [0.6.4]: https://github.com/nephelesound/yunting/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/nephelesound/yunting/compare/v0.6.2...v0.6.3

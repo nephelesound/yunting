@@ -63,7 +63,11 @@ Kirigami.ApplicationWindow {
         const other = (root.listenRoom.users || []).find(u => u.userId !== me);
         return other ? "正在和 " + other.name + " 一起听" : "一起听：等好友加入";
     }
-    ListenTogetherLink { room: root.listenRoom; playback: playback }
+    ListenTogetherLink {
+        id: listenLink
+        room: root.listenRoom
+        playback: playback
+    }
     // 点好友邀请：还没有房间时先建房，房间状态到达后再发邀请；已经在房间里就直接发。
     property real pendingListenInviteUid: 0
     function inviteListenFriend(userId, name) {
@@ -185,6 +189,7 @@ Kirigami.ApplicationWindow {
     Playback {
         id: playback
         engine: root.backend ? root.backend.audio : simEngine
+        followingPairHost: listenLink.followingPairHost
         vip: root.vip
         onBlocked: (track, reason) => {
             if (reason === "paid")

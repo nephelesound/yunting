@@ -32,6 +32,8 @@
 | 私信历史 | `inboxThread:<uid>[:<before>]` | 消息：`id` `fromUserId` `fromName` `fromAvatar` `toUserId` `toName` `mine` `time` `message{ text,kind,song,album,playlist,mv }` |
 | NCBL 上报 | `AudioEngine.scrobbleMode` | `legacy` / `ncbl` |
 
+双人一起听的接口和邀请链接格式不变。手机好友可以扫码加入云听新建的房间；云听也能通过私信加入手机好友的房间。可从队列面板发私信邀请。好友加入后跟上房主当前的歌曲和进度；房内拖动进度条会同步位置。自然播完时由房主自动切歌，来宾等待同步；手动切歌和暂停不受影响。
+
 ## 高价值接口与接入状态
 
 > 状态（2026-10-18）：P0 已落地；P1/P2/P3 多数仍待接。完整覆盖面见 `PROGRESS.md` 的「API 覆盖面」。下表保留原始规划，不代表全部已接。
@@ -66,7 +68,6 @@
 - 通知：`/pl/count` 的 `msg` 与 `comment/event/follow/notice/forward` 应拆开展示，不要只显示一个总数。
 
 ## 不建议现在做
-- 一起听：REST 只有房间状态/心跳，真正同步依赖实时通道，第三方可靠性低。
 - 完整客户端登录 / 设备注册：只对 NCBL 日志有用，已单独隔离。
 
 ## 已实现的新增数据槽（前端可直接绑定）

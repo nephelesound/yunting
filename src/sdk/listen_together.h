@@ -18,6 +18,8 @@
 //   api/listen/together/vip/gift/report             sku, receiver, roomId
 //   api/listen/together/sync/notice                 roomId
 //
+// Create, check, and accept use the Windows desktop cookie context for version compatibility.
+//
 // Room ids are server-provided strings; user and song ids stay qint64. The
 // command's former/target song ids are strings in the real payload but are also
 // accepted as JSON numbers; a non-numeric string is a Parse error naming the

@@ -109,6 +109,11 @@ bool isCommandType(const QString &type, const char *name)
     return type.compare(QLatin1String(name), Qt::CaseInsensitive) == 0;
 }
 
+bool isRelativeSkip(const QString &type)
+{
+    return isCommandType(type, "NEXT") || isCommandType(type, "PREVIOUS") || isCommandType(type, "PREV");
+}
+
 } // namespace
 
 ListenTogether::ListenTogether(NcmClient *client, Store *store, AudioEngine *audio,
@@ -268,6 +273,7 @@ void ListenTogether::adoptRoom(const sdk::ListenTogetherRoom &room, qint64 invit
         ++m_queueGeneration;
         stopTimers();
         m_lastServerSeq = 0;
+        m_lastPlaybackSeq = 0;
         m_lastRemoteTargetId = 0;
         m_lastRemoteTargetMs = 0;
         m_lastRemoteWasRelative = false;
@@ -304,6 +310,7 @@ void ListenTogether::adoptRoom(const sdk::ListenTogetherRoom &room, qint64 invit
     m_inRoom = true;
     m_host = m_creatorId > 0 && m_creatorId == m_myUid;
 
+    const qint64 previousPeer = otherUid();
     const QVariantList users = roomUsers(room.users);
     const bool usersDiffer = users != m_users;
     m_users = users;
@@ -332,6 +339,10 @@ void ListenTogether::adoptRoom(const sdk::ListenTogetherRoom &room, qint64 invit
     if (roomChanged) {
         startTimers();
         fetchSyncPlaylist();
+    } else if (const qint64 peer = otherUid(); m_host && peer > 0 && peer != previousPeer) {
+        // Seed the new listener with the host's current track, position, and playback state.
+        const qint64 songId = currentSongId();
+        reportLocalCommand(QStringLiteral("GOTO"), songId, songId, audioProgressMs(), m_audio->playing());
     }
     // 另一位成员进来了：和他的累计、歌单里他放不了的歌
     refreshStatistics();
@@ -374,6 +385,7 @@ void ListenTogether::clearRoom(bool emitLeft)
     m_trackIds.clear();
     m_shareUrl.clear();
     m_lastServerSeq = 0;
+    m_lastPlaybackSeq = 0;
     m_lastRemoteTargetId = 0;
     m_lastRemoteTargetMs = 0;
     m_lastRemoteWasRelative = false;
@@ -481,9 +493,12 @@ void ListenTogether::joinRoom(const QString &roomRef, const QString &inviterId)
                 return;   // 已经在这个房间里，点邀请不该报错
             }
             setBusy(false);
-            setError(check.value->copywriting.isEmpty()
-                         ? QStringLiteral("这个一起听房间现在无法加入")
-                         : check.value->copywriting);
+            if (!check.value->copywriting.isEmpty())
+                setError(check.value->copywriting);
+            else if (m_inRoom)
+                setError(QStringLiteral("请先退出当前一起听房间，再试这条邀请"));
+            else
+                setError(QStringLiteral("这个一起听房间现在无法加入，请让好友重新发送邀请"));
             return;
         }
         sdk::acceptRoom(*m_client, roomId, inviter, this,
@@ -837,24 +852,28 @@ void ListenTogether::applyCommand(const sdk::ListenTogetherCommand &command)
     // 自己的回声也推进序号，但不再应用。
     m_lastServerSeq = command.serverSeq;
 
+    const QString &type = command.commandType;
+    const bool progressOnly = isCommandType(type, "PROGRESS");
+    if (!progressOnly && !isCommandType(type, "GOTO") && !isCommandType(type, "PLAY")
+        && !isCommandType(type, "PAUSE") && !isCommandType(type, "seek")
+        && !isRelativeSkip(type)) {
+        return;
+    }
+    // A seek for the previous song must not undo a newer track selection.
+    if (progressOnly && (command.targetSongId <= 0 || command.targetSongId != currentSongId()))
+        return;
+    m_lastPlaybackSeq = command.serverSeq;
     if (m_myUid > 0 && command.userId == m_myUid)
         return;
 
-    const QString &type = command.commandType;
-    if (!isCommandType(type, "GOTO") && !isCommandType(type, "PLAY")
-        && !isCommandType(type, "PAUSE") && !isCommandType(type, "seek")
-        && !isCommandType(type, "NEXT") && !isCommandType(type, "PREV")) {
-        return;
-    }
-
-    if (command.targetSongId > 0 && !queueContains(command.targetSongId)) {
+    if (!progressOnly && command.targetSongId > 0 && !queueContains(command.targetSongId)) {
         const quint64 generation = m_generation;
         const sdk::ListenTogetherCommand pending = command;
         // 指令里的歌不在当前队列：先补这一首的详情，取不到也照样通知界面。
         fetchSongDetails({command.targetSongId},
                          [this, generation, pending](bool /*ok*/,
                                                      const QHash<qint64, QVariantMap> &details) {
-            if (!m_inRoom || generation != m_generation)
+            if (!m_inRoom || generation != m_generation || pending.serverSeq != m_lastPlaybackSeq)
                 return;
             if (details.contains(pending.targetSongId)
                 && !tracksContain(pending.targetSongId)) {
@@ -872,7 +891,7 @@ void ListenTogether::applyCommand(const sdk::ListenTogetherCommand &command)
 void ListenTogether::emitCommand(const sdk::ListenTogetherCommand &command)
 {
     const QString &type = command.commandType;
-    const bool relative = isCommandType(type, "NEXT") || isCommandType(type, "PREV");
+    const bool relative = isRelativeSkip(type);
     const bool songChange = relative || isCommandType(type, "GOTO");
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     // 一次“下一首”可能同时产生 NEXT 和 GOTO 两条命令。目标相同时只应用第一条，
@@ -992,14 +1011,20 @@ void ListenTogether::onAudioTrackChanged()
 void ListenTogether::onAudioPlayingChanged()
 {
     const bool playing = m_audio->playing();
+    // The guest's EOF or media failure must not pause the host.
+    if (m_inRoom && !m_host && !playing && m_audio->stoppingForMedia())
+        return;
     reportLocalCommand(playing ? QStringLiteral("PLAY") : QStringLiteral("PAUSE"), m_lastSongId,
                        currentSongId(), audioProgressMs(), playing);
 }
 
 void ListenTogether::onAudioSeeked()
 {
-    reportLocalCommand(QStringLiteral("seek"), m_lastSongId, currentSongId(), audioProgressMs(),
-                       m_audio->playing());
+    const qint64 songId = currentSongId();
+    const qint64 progressMs = audioProgressMs();
+    // The desktop client uses a same-song GOTO when seeking to the beginning.
+    reportLocalCommand(progressMs == 0 ? QStringLiteral("GOTO") : QStringLiteral("PROGRESS"),
+                       songId, songId, progressMs, m_audio->playing());
 }
 
 void ListenTogether::reportLocalCommand(const QString &type, qint64 formerSongId,
@@ -1166,8 +1191,8 @@ void ListenTogether::inviteUser(double userId)
     const quint64 generation = m_generation;
     const QString roomId = m_roomId;
     setBusy(true);
-    sdk::inviteUsers(*m_client, roomId, QList<qint64>{uid}, this,
-                     [this, generation, roomId, uid](sdk::Result<sdk::ListenTogetherResult> result) {
+    sdk::sendInviteMessage(*m_client, roomId, uid, this,
+                           [this, generation, roomId, uid](sdk::Result<sdk::ListenTogetherResult> result) {
         if (generation != m_generation || roomId != m_roomId)
             return;
         setBusy(false);
@@ -1177,7 +1202,6 @@ void ListenTogether::inviteUser(double userId)
                                                                : result.value->message);
             return;
         }
-        qCDebug(lcListen) << "invited user" << uid << "to room" << roomId;
         emit userInvited(static_cast<double>(uid));
     });
 }

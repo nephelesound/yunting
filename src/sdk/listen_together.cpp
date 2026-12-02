@@ -1,5 +1,7 @@
 #include "sdk/listen_together.h"
 
+#include "clientidentity.h"
+
 #include "ncmclient.h"
 
 #include "sdk/sdk_json.h"
@@ -695,6 +697,7 @@ void createRoom(NcmClient &client, QObject *context, RoomCallback callback)
         return;
     QUrlQuery form;
     form.addQueryItem(QStringLiteral("refer"), QStringLiteral("songplay_more"));
+    // Mobile guests can reject rooms created with the default Linux app version.
     postFormJson(client, context, decodeEndpoint(CreateRoomPath), std::move(form),
                  [callback = std::move(callback)](Result<QJsonObject> root) {
         if (!root) {
@@ -703,7 +706,7 @@ void createRoom(NcmClient &client, QObject *context, RoomCallback callback)
         }
         callback(roomResponse(*root.value, CreateRoomPath,
                               QStringLiteral("listenTogether.create")));
-    }, true);
+    }, true, ncm::client::windowsDesktopCookieContext());
 }
 
 void acceptRoom(NcmClient &client, QString roomId, qint64 inviterId, QObject *context,
@@ -733,7 +736,7 @@ void acceptRoom(NcmClient &client, QString roomId, qint64 inviterId, QObject *co
         }
         callback(roomResponse(*root.value, AcceptRoomPath,
                               QStringLiteral("listenTogether.accept")));
-    }, true);
+    }, true, ncm::client::windowsDesktopCookieContext());
 }
 
 void endRoom(NcmClient &client, QString roomId, QObject *context, ResultCallback callback)
@@ -782,6 +785,7 @@ void checkRoom(NcmClient &client, QString roomId, QObject *context, CheckCallbac
     }
     QUrlQuery form;
     form.addQueryItem(QStringLiteral("roomId"), roomId);
+    // The default Linux version can be rejected even when the room is available.
     postFormJson(client, context, decodeEndpoint(CheckRoomPath), std::move(form),
                  [callback = std::move(callback)](Result<QJsonObject> root) {
         if (!root) {
@@ -789,7 +793,7 @@ void checkRoom(NcmClient &client, QString roomId, QObject *context, CheckCallbac
             return;
         }
         callback(parseRoomCheck(*root.value));
-    }, true);
+    }, true, ncm::client::windowsDesktopCookieContext());
 }
 
 void fetchSyncPlaylist(NcmClient &client, QString roomId, QJsonObject playlistParam,

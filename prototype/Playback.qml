@@ -8,6 +8,7 @@ QtObject {
 
     required property var engine    // 鸭子类型：SimEngine 或 C++ AudioEngine
     property bool vip
+    property bool followingPairHost: false
 
     property var queue: []
     property int index: -1
@@ -123,6 +124,8 @@ QtObject {
     readonly property Connections _engine: Connections {
         target: playback.engine
         function onFinished() {
+            if (playback.followingPairHost)
+                return;
             if (playback.mode === 1) {
                 playback.engine.seek(0);
                 playback.engine.playing = true;

@@ -153,6 +153,8 @@
 
 ## 一起听后端（已接）
 
+双人房创建、检查和接受邀请使用 Windows 桌面 Cookie 标识以兼容官方客户端；状态和心跳保持原样。同曲拖动进度条使用 `PROGRESS` 同步；拖回开头使用同曲 `GOTO`。接收官方 `PREVIOUS` 和旧版 `PREV`；双人邀请走私信，好友加入时同步房主当前歌曲和进度。房主负责自然切歌；来宾播完或播放失败时不切歌、不上报暂停。
+
 已接入真实明文 REST：`room/create`、`invitation/accept`、`status/get`、`room/check`、`end/v2`、`heartbeat`、`play/command/report`、`sync/list/command/report`、`sync/playlist/get`。
 
 `ListenTogether` 维护房间状态、成员、房间歌单与播放指令：1 秒轮询 `sync/playlist/get` 按 `serverSeq` 应用远端 PLAY/PAUSE/GOTO/seek，5 秒心跳与状态刷新；本地 AudioEngine 的 track/playing/seek 变化反向上报，远端应用期间抑制回声。`syncQueue` 由房主把当前队列 REPLACE 到房间。

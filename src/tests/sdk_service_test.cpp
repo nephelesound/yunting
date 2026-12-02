@@ -2,6 +2,8 @@
 // the personal cookie flag. Uses a local TCP server, never the network.
 #include "sdk/service.h"
 
+#include "sdk/listen_together.h"
+
 #include "ncmclient.h"
 
 #include <QCoreApplication>
@@ -21,6 +23,7 @@ public:
     int status = 200;
     QByteArray body = "{\"code\":200}";
     QByteArray headers;
+    QByteArray requestBody;
 
     explicit HttpStub(QObject *parent = nullptr) : QTcpServer(parent)
     {
@@ -41,6 +44,7 @@ public:
                     if (buffer->mid(end + 4).size() < length)
                         return;
                     headers = head;
+                    requestBody = buffer->mid(end + 4, length);
                     buffer->clear();
                     socket->write("HTTP/1.1 " + QByteArray::number(status) + " x\r\n"
                                   "Content-Type: application/json\r\nContent-Length: "
@@ -140,6 +144,75 @@ private slots:
         QVERIFY(waitFor([&] { return result.has_value(); }));
         QVERIFY(result->ok());
         QVERIFY(stub.headers.contains("POST /weapi/artist/sublist"));
+        QVERIFY(stub.headers.contains("MUSIC_U=session"));
+    }
+
+    void roomCreateAndJoinUseWindowsIdentity()
+    {
+        HttpStub stub;
+        QVERIFY(stub.listen(QHostAddress::LocalHost));
+        stub.body = R"({"code":200,"data":{"joinable":true,"inRoom":true,"roomInfo":{"roomId":"room-42"}}})";
+        NcmClient client(nullptr, false);
+        client.setApiBase(QStringLiteral("http://127.0.0.1:%1/").arg(stub.serverPort()));
+        client.adoptCookies(QJsonDocument(QJsonArray{QJsonObject{{"MUSIC_U", "session"}}}));
+
+        std::optional<Result<ListenTogetherRoom>> room;
+        createRoom(client, nullptr, [&](Result<ListenTogetherRoom> value) { room = std::move(value); });
+        QVERIFY(waitFor([&] { return room.has_value(); }));
+        QVERIFY(room->ok());
+        QVERIFY(stub.headers.startsWith("POST /api/listen/together/room/create "));
+        QCOMPARE(stub.requestBody, QByteArray("refer=songplay_more"));
+        QVERIFY(stub.headers.contains("MUSIC_U=session; os=pc; appver=3.1.17.204416;"));
+        QVERIFY(!stub.headers.contains("os=linux"));
+
+        std::optional<Result<ListenTogetherCheck>> check;
+        checkRoom(client, QStringLiteral("room-42"), nullptr,
+                  [&](Result<ListenTogetherCheck> value) { check = std::move(value); });
+        QVERIFY(waitFor([&] { return check.has_value(); }));
+        QVERIFY(check->ok());
+        QVERIFY(check->value->joinable);
+        QVERIFY(stub.headers.startsWith("POST /api/listen/together/room/check "));
+        QCOMPARE(stub.requestBody, QByteArray("roomId=room-42"));
+        QVERIFY(stub.headers.contains("MUSIC_U=session; os=pc; appver=3.1.17.204416;"));
+        QVERIFY(!stub.headers.contains("os=linux"));
+
+        room.reset();
+        acceptRoom(client, QStringLiteral("room-42"), 7, nullptr,
+                   [&](Result<ListenTogetherRoom> value) { room = std::move(value); });
+        QVERIFY(waitFor([&] { return room.has_value(); }));
+        QVERIFY(room->ok());
+        QVERIFY(stub.headers.startsWith("POST /api/listen/together/play/invitation/accept "));
+        QCOMPARE(stub.requestBody, QByteArray("refer=inbox_invite&roomId=room-42&inviterId=7"));
+        QVERIFY(stub.headers.contains("MUSIC_U=session; os=pc; appver=3.1.17.204416;"));
+        QVERIFY(!stub.headers.contains("os=linux"));
+
+        std::optional<Result<ListenTogetherStatus>> status;
+        fetchStatus(client, nullptr, [&](Result<ListenTogetherStatus> value) { status = std::move(value); });
+        QVERIFY(waitFor([&] { return status.has_value(); }));
+        QVERIFY(status->ok());
+        QVERIFY(stub.headers.startsWith("POST /api/listen/together/status/get "));
+        QVERIFY(stub.requestBody.isEmpty());
+        QVERIFY(stub.headers.contains("MUSIC_U=session; os=linux; appver=1.2.1.0428;"));
+        QVERIFY(!stub.headers.contains("os=pc"));
+    }
+
+    void pairInviteSendsDirectMessage()
+    {
+        HttpStub stub;
+        QVERIFY(stub.listen(QHostAddress::LocalHost));
+        NcmClient client(nullptr, false);
+        client.setApiBase(QStringLiteral("http://127.0.0.1:%1/").arg(stub.serverPort()));
+        client.adoptCookies(QJsonDocument(QJsonArray{
+            QJsonObject{{"MUSIC_U", "session"}, {"__csrf", "csrf"}}}));
+
+        std::optional<Result<ListenTogetherResult>> invite;
+        sendInviteMessage(client, QStringLiteral("room-42"), 7, nullptr,
+                          [&](Result<ListenTogetherResult> value) { invite = std::move(value); });
+        QVERIFY(waitFor([&] { return invite.has_value(); }));
+        QVERIFY(invite->ok());
+        QVERIFY(invite->value->success);
+        QVERIFY(stub.headers.startsWith("POST /api/listen/together/invite/message/send "));
+        QCOMPARE(stub.requestBody, QByteArray("roomId=room-42&acceptorId=7&csrf_token=csrf"));
         QVERIFY(stub.headers.contains("MUSIC_U=session"));
     }
 

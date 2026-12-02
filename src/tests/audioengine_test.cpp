@@ -201,8 +201,13 @@ private slots:
         audio.setPlaying(true);
         QVERIFY2(waitFor([&] { return audio.position() > 0.2; }), "playback did not start");
 
+        bool manualPauseMarkedAsMediaStop = true;
+        connect(&audio, &AudioEngine::playingChanged, this, [&] {
+            manualPauseMarkedAsMediaStop = audio.stoppingForMedia();
+        });
         audio.setPlaying(false);
         QVERIFY(!audio.playing());
+        QVERIFY(!manualPauseMarkedAsMediaStop);
         const double atPause = audio.position();
         QVERIFY2(waitFor([&] { return audio.position() > atPause; }, 200), "no fade-out: sound stopped at once");
         QTest::qWait(400);
@@ -275,11 +280,18 @@ private slots:
         QSignalSpy finishedSpy(&audio, &AudioEngine::finished);
         QSignalSpy failedSpy(&audio, &AudioEngine::failed);
 
+        bool stoppedForMedia = false;
+        connect(&audio, &AudioEngine::playingChanged, this, [&] {
+            if (!audio.playing())
+                stoppedForMedia = audio.stoppingForMedia();
+        });
         audio.setTrack(QVariantMap{{"id", 3.0}, {"dur", 1.0}});
         audio.setPlaying(true);
         QVERIFY2(waitFor([&] { return finishedSpy.count() > 0; }), "end of file did not emit finished");
         QCOMPARE(finishedSpy.count(), 1);
         QVERIFY(!audio.playing());
+        QVERIFY(stoppedForMedia);
+        QVERIFY(!audio.stoppingForMedia());
         QVERIFY(failedSpy.isEmpty());
     }
 
@@ -325,11 +337,18 @@ private slots:
         AudioEngine audio(&client);
         QSignalSpy failedSpy(&audio, &AudioEngine::failed);
 
+        bool stoppedForMedia = false;
+        connect(&audio, &AudioEngine::playingChanged, this, [&] {
+            if (!audio.playing())
+                stoppedForMedia = audio.stoppingForMedia();
+        });
         audio.setTrack(QVariantMap{{"id", 4.0}, {"dur", 3.0}});
         audio.setPlaying(true);
         QVERIFY2(waitFor([&] { return failedSpy.count() > 0; }), "missing file did not fail");
         QCOMPARE(failedSpy.takeFirst().at(0).toString(), QStringLiteral("暂时无法播放这首歌"));
-        QVERIFY(!audio.playing());   // 失败后界面不能停在「播放中」
+        QVERIFY(!audio.playing());
+        QVERIFY(stoppedForMedia);
+        QVERIFY(!audio.stoppingForMedia());
     }
 
     // 滤镜链 mpv 不认时播放照常、只打一条警告：0.6.21 的均衡器就这样整个失效而测试全绿。

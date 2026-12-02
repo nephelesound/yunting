@@ -46,6 +46,8 @@ sequenceDiagram
 
 ### 1.1 房间生命周期
 
+创建房间、检查房间和接受邀请使用 Windows 桌面 Cookie 标识。其余请求沿用默认 Linux 标识。实测同一条有效邀请，Linux 标识返回 `LOW_V_REJECTED`，Windows 标识返回可加入。
+
 | 端点 | 传输 | 参数 | 回包要点 | 状态 |
 |---|---|---|---|---|
 | `/api/listen/together/room/create` | POST 明文 | `refer=songplay_more` | `data.roomInfo{roomId, chatRoomId, creatorId, roomUsers[], agoraChannelId}` | 现有 |
@@ -81,7 +83,7 @@ roomId, commandInfo=<紧凑 JSON 字符串>
 
 ```json
 {
-  "commandType": "PLAY|PAUSE|GOTO|seek|NEXT|PREV",
+  "commandType": "PLAY|PAUSE|GOTO|PROGRESS|NEXT|PREVIOUS",
   "progress": 12345,
   "playStatus": "PLAY",
   "formerSongId": "108485",
@@ -90,7 +92,7 @@ roomId, commandInfo=<紧凑 JSON 字符串>
 }
 ```
 
-`formerSongId`/`targetSongId` 接口发字符串；服务器也接受数字。`clientSeq` 单调递增，用来丢弃回声。`commandType` 大小写按上表；接收端对 `PLAY`/`PLAYING` 都要容错。
+`formerSongId`/`targetSongId` 接口发字符串；服务器也接受数字。`clientSeq` 单调递增，用来丢弃回声。拖动进度发送 `PROGRESS`，拖到 0 毫秒时使用同曲 `GOTO`。收到 `PROGRESS` 时只调整当前同一首歌的进度，不改变播放状态；仍可接收旧版的 `seek`。切歌按指令的目标曲目和位置同步；官方的 `PREVIOUS` 和旧写法 `PREV` 都识别。播放状态兼容 `PLAY` 和 `PLAYING`。房主检测到好友加入时发送一次同曲 `GOTO`，让好友跟上当前歌曲和位置。来宾自然播完或因本机媒体失败停止时，不上报 `PAUSE`，也不自动切歌；手动操作仍会同步。
 
 ### 1.3 歌单同步
 
@@ -151,15 +153,15 @@ roomId, playlistParam=<紧凑 JSON 字符串>, clientSeq
 
 自己这一份 `version` 加一，其他成员的版本原样带回；只带自己的版本时对方列表不会变。
 
-### 1.4 邀请好友（还缺的部分）
+### 1.4 邀请好友
 
 | 端点 | 参数 | 用途 | 证据 |
 |---|---|---|---|
 | `/api/listen/together/multi/invite` | `roomId`, `groupIds="[]"`, `inviteUids="[uid,...]"`, `csrf_token` | 直接邀请多个好友；现有实现已 live 验证 | `[实测]` `PROGRESS.md` |
-| `/api/listen/together/invite/message/send` | `roomId`, `acceptorId` | 网页端的「邀请好友」消息卡：给单个好友发一起听邀请 | `[线上]` 调用点 `Rc({roomId, acceptorId})`；参数 `[推断]`，未 live |
+| `/api/listen/together/invite/message/send` | `roomId`, `acceptorId` | 双人房的私信邀请卡 | 双人房控制器使用 |
 | `/api/listen/together/mutual/follows/get/v2` | 空 | 好友在听/在线/已在房间标记；当前 `friend_listening` 已用 | `[线上]` + 现有 |
 
-`invite/message/send` 与 `multi/invite` 不是同一条链路：前者会在私信里落一条邀请消息（收件人从信箱点进房间），后者是房间级批量邀请。要做「邀请好友」面板，两个都需要；只做「已在线好友一键进房」可以先用 `multi/invite`。`invite/message/send` 回包按 `code=200` 判断，`488` 表示房间已失效。
+双人房的「邀请好友」使用 `invite/message/send`，收件人从信箱点邀请卡入房；`multi/invite` 是多人房的批量邀请接口。`invite/message/send` 回包按 `code=200` 判断，`488` 表示房间已失效。
 
 邀请消息本身是私信 `type 23`（`generalMsg`）：
 

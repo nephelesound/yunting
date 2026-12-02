@@ -77,6 +77,7 @@ void fetchSongDownload(NcmClient &client, qint64 songId, QString level,
     form.addQueryItem(QStringLiteral("id"), QString::number(songId));
     form.addQueryItem(QStringLiteral("level"), level);
     form.addQueryItem(QStringLiteral("immerseType"), QStringLiteral("c51"));
+    // The download entitlement endpoint rejects the default Linux context (code -120).
     postFormJson(client, context, QString::fromLatin1(DownloadPath), form,
                  [callback = std::move(callback)](Result<QJsonObject> root) {
         if (!root) {
@@ -84,7 +85,7 @@ void fetchSongDownload(NcmClient &client, qint64 songId, QString level,
             return;
         }
         callback(parseSongDownload(*root.value));
-    }, true, ncm::client::downloadCookieContext());
+    }, true, ncm::client::windowsDesktopCookieContext());
 }
 
 } // namespace ncm::sdk

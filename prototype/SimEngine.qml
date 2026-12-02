@@ -36,8 +36,10 @@ Item {
         running: engine.playing && engine.track !== null
         onTriggered: {
             engine.position = Math.min(engine.position + 1, engine.duration);
-            if (engine.duration > 0 && engine.position >= engine.duration)
+            if (engine.duration > 0 && engine.position >= engine.duration) {
+                engine.playing = false;
                 engine.finished();
+            }
         }
     }
 }

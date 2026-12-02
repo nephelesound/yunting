@@ -13,6 +13,7 @@ QtObject {
 
     // 正在把房间的东西写进播放：这期间的队列变化不回传给房间
     property bool applying: false
+    readonly property bool followingPairHost: link.room.inRoom && !link.room.host
 
     function ids(tracks) { return (tracks || []).map(t => t.id); }
     function same(a, b) { return a.length === b.length && a.every((id, i) => id === b[i]); }
@@ -44,6 +45,11 @@ QtObject {
 
     function apply(type, songId, progressMs, playing) {
         const kind = type.toLowerCase();
+        const progressOnly = kind === "progress";
+        const explicitSeek = progressOnly || kind === "seek" || kind === "goto"
+            || kind === "next" || kind === "previous" || kind === "prev";
+        if (progressOnly && link.playback.current?.id !== songId)
+            return;
         const engine = link.playback.engine;
         link.room.setRemoteApplying(true);
         link.applying = true;
@@ -59,10 +65,16 @@ QtObject {
             if (at >= 0)
                 link.playback.play(link.playback.queue, at);
         }
-        // 切歌、拖进度照对方的位置；播放 / 暂停时差得多（超过 2 秒）才跟
-        if (kind === "seek" || kind === "goto" || Math.abs(engine.position - progressMs / 1000) > 2)
-            engine.seek(progressMs / 1000);
-        engine.playing = kind === "pause" ? false : kind === "play" ? true : playing;
+        if (songId > 0 && link.playback.current?.id !== songId) {
+            // A missing or unplayable target must not restart the previous song.
+            engine.playing = false;
+        } else {
+            // Explicit seeks apply even within the normal drift tolerance.
+            if (explicitSeek || Math.abs(engine.position - progressMs / 1000) > 2)
+                engine.seek(progressMs / 1000);
+            if (!progressOnly)
+                engine.playing = kind === "pause" ? false : kind === "play" ? true : playing;
+        }
         link.applying = false;
         link.room.setRemoteApplying(false);
     }

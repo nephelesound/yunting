@@ -175,6 +175,7 @@ private:
     bool m_heartbeatInFlight = false;
 
     qint64 m_lastServerSeq = 0;
+    qint64 m_lastPlaybackSeq = 0;
     // 同一次切歌可能同时下发 NEXT 和 GOTO；同一目标在短窗口内只应用一次。
     qint64 m_lastRemoteTargetId = 0;
     qint64 m_lastRemoteTargetMs = 0;

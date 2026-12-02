@@ -68,8 +68,7 @@ explicit NcmClient(QObject *parent = nullptr, bool loadCookies = true);
     // Cookie 登录：整套换掉这三个并存储，不合并（只粘 MUSIC_U 时不能留着上个账号的 __csrf）
     void replaceAuthCookies(const QMap<QString, QString> &credentials);
 
-    // Form POST with an explicit client cookie context. Used only by endpoints
-    // whose entitlement differs by client context (song download).
+    // Form POST with an explicit cookie context for endpoints that require a specific client version.
     void postFormWithContext(const QString &path, const QUrlQuery &form, bool personal,
                              const QString &cookieContext, ResponseCallback callback);
 
