@@ -153,7 +153,7 @@
 
 ## 一起听后端（已接）
 
-双人房创建、检查和接受邀请使用 Windows 桌面 Cookie 标识以兼容官方客户端；状态和心跳保持原样。同曲拖动进度条使用 `PROGRESS` 同步；拖回开头使用同曲 `GOTO`。接收官方 `PREVIOUS` 和旧版 `PREV`；双人邀请走私信，好友加入时同步房主当前歌曲和进度。房主负责自然切歌；来宾播完或播放失败时不切歌、不上报暂停。
+双人房创建、检查和接受邀请使用 Windows 桌面 Cookie 标识以兼容官方客户端；状态和心跳保持原样。同曲拖动进度条使用 `PROGRESS` 同步；拖回开头使用同曲 `GOTO`。接收官方 `PREVIOUS` 和旧版 `PREV`；双人邀请走私信，好友加入时同步房主当前歌曲和进度。房主负责自然切歌，只上报切换后的曲目和播放状态；来宾播完或播放失败时不切歌、不上报暂停。来宾对同曲的归零只同步位置。
 
 已接入真实明文 REST：`room/create`、`invitation/accept`、`status/get`、`room/check`、`end/v2`、`heartbeat`、`play/command/report`、`sync/list/command/report`、`sync/playlist/get`。
 

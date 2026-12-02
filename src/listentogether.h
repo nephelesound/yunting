@@ -14,6 +14,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
+#include <optional>
 
 class AudioEngine;
 class NcmClient;
@@ -125,6 +126,8 @@ private:
     void onAudioTrackChanged();
     void onAudioPlayingChanged();
     void onAudioSeeked();
+    void queueLocalPlaybackReport(std::optional<qint64> formerSongId = std::nullopt);
+    void flushLocalPlaybackReport();
     void reportLocalCommand(const QString &type, qint64 formerSongId, qint64 targetSongId,
                             qint64 progressMs, bool playing);
     bool canReport() const;
@@ -144,6 +147,8 @@ private:
     QTimer *m_statusTimer = nullptr;
     QTimer *m_heartbeatTimer = nullptr;
     QTimer *m_remoteTimer = nullptr;
+    QTimer *m_localPlaybackTimer = nullptr;
+    std::optional<qint64> m_localPlaybackFormerSongId;
 
     bool m_inRoom = false;
     bool m_busy = false;
