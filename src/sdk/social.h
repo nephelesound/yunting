@@ -1,10 +1,10 @@
 #pragma once
-// Social SDK — typed read model for a user's activity feed, plus follow and
-// event write actions.
+// Social SDK — typed read model for a user's activity feed, plus event write
+// actions. Following users is not offered: /api/user/follow/ needs a Yidun
+// anti-spam checkToken and answers code 250 without one.
 //
 // Raw endpoints:
 //   POST /api/event/get/<uid>      form: getcounts,time,limit,total,fromRN
-//   POST /api/user/follow/<uid>    form: t=1|2
 //   POST /api/event/forward        form: forwards,id,eventUserId
 //   POST /api/event/delete         weapi: id
 //   POST /api/event/privacy/op     form: eventId,privacy
@@ -53,11 +53,6 @@ struct UserEvent {
     qint64 eventTime = 0;  // events[].eventTime (milliseconds)
 };
 
-struct UserFollowState {
-    qint64 userId = 0;
-    bool followed = false;
-};
-
 struct EventPage {
     QList<UserEvent> items;
     bool more = false;
@@ -66,7 +61,6 @@ struct EventPage {
 };
 
 using UserEventsCallback = std::function<void(Result<EventPage>)>;
-using UserFollowCallback = std::function<void(Result<UserFollowState>)>;
 using SocialActionCallback = std::function<void(Result<bool>)>;
 
 // `personal` attaches the stored MUSIC_U cookie; pass true for the current
@@ -74,11 +68,6 @@ using SocialActionCallback = std::function<void(Result<bool>)>;
 // lasttime <= 0 uses the API's initial cursor (-1).
 void fetchUserEvents(NcmClient &client, qint64 uid, qint64 lasttime, int limit,
                      bool personal, QObject *context, UserEventsCallback callback);
-
-// Follow/unfollow a user. This is a write: no retry, requires the stored
-// MUSIC_U cookie. The returned state is the intent accepted by the server.
-void setUserFollowed(NcmClient &client, qint64 userId, bool followed, QObject *context,
-                     UserFollowCallback callback);
 
 // Event write actions. They answer with `code=200` only, so the SDK reports
 // success as a boolean. `eventUserId` is the event author, not the caller.

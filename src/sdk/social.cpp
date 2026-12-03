@@ -185,31 +185,6 @@ void fetchUserEvents(NcmClient &client, qint64 uid, qint64 lasttime, int limit,
     }, personal);
 }
 
-void setUserFollowed(NcmClient &client, qint64 userId, bool followed, QObject *context,
-                     UserFollowCallback callback)
-{
-    if (userId <= 0) {
-        if (callback)
-            callback(Result<UserFollowState>::failure(
-                endpointError(ErrorKind::InvalidRequest, QStringLiteral("user/follow"),
-                              QStringLiteral("userId must be positive"))));
-        return;
-    }
-    // NcmClient::postWeapi prefixes /weapi/; use the transport-relative path.
-    const QString endpoint = (followed ? QStringLiteral("user/follow/")
-                                       : QStringLiteral("user/delfollow/"))
-        + QString::number(userId);
-    postWeapiJson(client, context, endpoint, {}, true,
-                  [callback = std::move(callback), userId, followed]
-                  (Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<UserFollowState>::failure(root.error));
-            return;
-        }
-        callback(Result<UserFollowState>::success(UserFollowState{userId, followed}));
-    });
-}
-
 void forwardEvent(NcmClient &client, qint64 eventId, qint64 eventUserId,
                   const QString &comment, QObject *context,
                   SocialActionCallback callback)

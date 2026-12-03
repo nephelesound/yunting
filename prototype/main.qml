@@ -1548,13 +1548,6 @@ Kirigami.ApplicationWindow {
             onLoginRequested: root.requestLogin()
             onForwardEventRequested: event => forwardDialog.ask(event)
             onDeleteEventRequested: event => deleteEventDialog.ask(event)
-            onFollowToggled: (id, followed) => {
-                if (!root.loggedIn) {
-                    root.notify("关注需要登录", "long", "扫码登录", () => root.requestLogin());
-                    return;
-                }
-                Source.setUserFollowed(id, followed);
-            }
         }
     }
 

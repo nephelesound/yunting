@@ -37,7 +37,6 @@ ScreenFrame {
     readonly property bool followed: page.user.followed === true
     heading: page.user.name || "用户"
 
-    signal followToggled(real id, bool followed)
     signal forwardEventRequested(var event)
     signal deleteEventRequested(var event)
     // 这是自己的主页：动态可以改可见范围、删除
@@ -222,23 +221,12 @@ ScreenFrame {
                         ? [{ value: Format.count(Math.round(Source.listenSeconds / 3600)), label: "小时听歌时长" }] : [])
             }
 
-            // 别人的主页：关注。与这一栏的其他动作一样用文字链接（字的左缘与事实对齐）；
-            // 已关注时先说状态，取消关注是弱化的链接。未登录时由 main 引向登录
-            RowLayout {
+            // 别人的主页：只说关注状态。关注 / 取关要易盾风控令牌，云听发不出（#18），不提供这个操作
+            Label {
                 Layout.topMargin: Tokens.space4
-                visible: !page.own && page.userId > 0 && (page.user.name !== "" || page.restricted)
-                spacing: Tokens.space3
-                Label {
-                    visible: page.followed
-                    text: "已关注"
-                    font.pixelSize: Tokens.textBase
-                }
-                LinkText {
-                    parts: [{ text: page.followed ? "取消关注" : "关注", link: true }]
-                    font.pixelSize: Tokens.textBase
-                    color: page.followed ? Qt.alpha(Kirigami.Theme.textColor, Tokens.muted) : Kirigami.Theme.textColor
-                    onActivated: page.followToggled(page.userId, !page.followed)
-                }
+                visible: !page.own && page.followed
+                text: "已关注"
+                font.pixelSize: Tokens.textBase
             }
 
             // 升级还差多少：等级接口给出下一级要求的听歌数与登录天数（满级时两者都不再增长，不显示）

@@ -99,8 +99,6 @@ public:
     // 关注歌手 / 收藏专辑：成功只发对应 changed，失败发 followFailed
     Q_INVOKABLE void setArtistSubscribed(double id, bool subscribed);
     Q_INVOKABLE void setAlbumSubscribed(double id, bool subscribed);
-    // 关注 / 取关用户：成功发 userFollowChanged 并同步已有用户行，失败发 followFailed
-    Q_INVOKABLE void setUserFollowed(double userId, bool followed);
     // 评论点赞：kind 为 "song" / "playlist"；乐观更新该线程的热评与分页槽，失败回滚并发 commentLikeFailed
     Q_INVOKABLE void setCommentLiked(const QString &kind, double ownerId, double commentId, bool liked);
     // 评论互动：kind 为 "song" / "playlist"；targetUserId 是被抱一抱的评论作者
@@ -143,7 +141,6 @@ signals:
     void cloudUploadFailed(const QString &message);
     void artistChanged(double id, bool subscribed);
     void albumChanged(double id, bool subscribed);
-    void userFollowChanged(double id, bool followed);
     void followFailed(const QString &action, const QString &message);
     void commentLikeFailed(const QString &kind, double ownerId, double commentId, const QString &message);
     void commentLikeSucceeded(const QString &kind, double ownerId, double commentId, bool liked);

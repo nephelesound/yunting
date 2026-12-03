@@ -730,7 +730,6 @@ QtObject {
     function reorderPlaylistTracks(id, ids) { if (source.live) source.live.reorderPlaylistTracks(id, ids); }
     function setArtistSubscribed(id, subscribed) { if (source.live) source.live.setArtistSubscribed(id, subscribed); }
     function setAlbumSubscribed(id, subscribed) { if (source.live) source.live.setAlbumSubscribed(id, subscribed); }
-    function setUserFollowed(id, followed) { if (source.live) source.live.setUserFollowed(id, followed); }
     // 评论点赞：live 走 Store 乐观更新；原型不写网络
     function setCommentLiked(t, commentId, liked) { if (source.live) source.live.setCommentLiked(t.kind, t.id, commentId, liked); }
     // 抱一抱：抱的是评论的作者（targetUserId），结果经 commentActionSucceeded / Failed 回来

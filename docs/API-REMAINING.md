@@ -561,6 +561,7 @@ GET https://music.163.com/song?id=<songId>
 | 听歌识曲 | 需要客户端生成 AFP 指纹：需要专用音频指纹库生成 AFP；桌面端没有等价实现，只有匹配端点 `/api/music/audio/match` 不够 |
 | `/eapi` 专有接口 | 违反 `BACKEND.md` 的鉴权边界 |
 | 歌单收藏的 `checkToken` 绕行 | 参考库用 `eapi` + 风控 token；当前边界内只能限速与退避 |
+| 关注 / 取关用户 | `/api/user/follow/` 在易盾风控名单上，不带 checkToken 一律回 250「关注异常」（实测 weapi 与 Windows 标识的 `/api` 都一样）；参考库里只有 api-enhanced 发同样的请求，没有客户端做到。歌手关注走 `artist/sub`，不受影响 |
 
 听歌识曲端点仅作记录：`GET https://interface.music.163.com/api/music/audio/match?sessionId=<16hex>&algorithmCode=shazam_v2&duration=<秒>&rawdata=<AFP>&times=1&decrypt=1`。
 

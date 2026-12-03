@@ -1,8 +1,7 @@
-// Store 的关注/收藏写操作：用户关注、歌手关注、专辑收藏。都是单发写请求，不重试。
+// Store 的关注/收藏写操作：歌手关注、专辑收藏。都是单发写请求，不重试。
 #include "store.h"
 
 #include "json_util.h"
-#include "sdk/social.h"
 
 #include <algorithm>
 
@@ -89,65 +88,5 @@ void Store::setAlbumSubscribed(double id, bool subscribed)
         updateSaved("savedAlbums", id, subscribed);
         emit albumChanged(id, subscribed);
     });
-    });
-}
-
-void Store::setUserFollowed(double userId, bool followed)
-{
-    if (!(userId > 0))
-        return;
-    const QString action = followed ? QStringLiteral("关注用户") : QStringLiteral("取消关注");
-    if (!m_client->hasMusicU()) {
-        emit followFailed(action, QStringLiteral("登录后才能关注"));
-        return;
-    }
-    const quint64 epoch = m_epoch;
-    sdk::setUserFollowed(*m_client, static_cast<qint64>(userId), followed, this,
-                         [this, userId, followed, action, epoch]
-                         (sdk::Result<sdk::UserFollowState> result) {
-        if (epoch != m_epoch)
-            return;
-        if (!result) {
-            emit followFailed(action, requestFailure(
-                result.error, followed ? QStringLiteral("暂时无法关注用户")
-                                       : QStringLiteral("暂时无法取消关注")));
-            return;
-        }
-        const bool state = result.value->followed;
-        // 与关注歌手一样：缓存里的主页还是旧的关注状态，下次打开要重新取
-        m_cache.forget(QStringLiteral("user:") + num(userId));
-
-        const QString key = num(userId);
-        QVariantMap user = m_data.value("user").toMap().value(key).toMap();
-        if (!user.isEmpty()) {
-            const bool was = user.value("followed").toBool();
-            user.insert("followed", state);
-            if (was != state) {
-                const double followers = user.value("followeds").toDouble();
-                user.insert("followeds", std::max(0.0, followers + (state ? 1.0 : -1.0)));
-            }
-            putKeyed("user", key, user);
-        }
-
-        // 关注/粉丝列表里的同一个人同步成新状态，不必等重新翻页。
-        for (const char *slot : {"userFollows", "userFolloweds"}) {
-            QVariantMap page = m_data.value(QLatin1String(slot)).toMap();
-            QVariantList items = page.value("items").toList();
-            bool changed = false;
-            for (QVariant &v : items) {
-                QVariantMap row = v.toMap();
-                if (row.value("id").toDouble() == userId
-                    && row.value("followed").toBool() != state) {
-                    row.insert("followed", state);
-                    v = row;
-                    changed = true;
-                }
-            }
-            if (changed) {
-                page.insert("items", items);
-                put(slot, page, false);
-            }
-        }
-        emit userFollowChanged(userId, state);
     });
 }
