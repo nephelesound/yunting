@@ -21,18 +21,6 @@ ScreenFrame {
     property bool playing
     property string pane: "lyrics"   // lyrics | comments | wiki | similar
 
-    // 当前句的强调色副本：与原文同样排版，外面套裁剪只露出唱过的部分
-    component SungCopy: Label {
-        required property Label source
-        width: source.width
-        height: source.height
-        verticalAlignment: source.verticalAlignment
-        wrapMode: source.wrapMode
-        text: source.text
-        font: source.font
-        color: Kirigami.Theme.highlightColor
-    }
-
     // 逐字填色要逐帧走（引擎的进度更新得没那么勤）：播放时每帧前进，与引擎偏差大或暂停时对齐（与桌面歌词同一做法）
     property real clock: 0
     onElapsedChanged: if (!page.playing || Math.abs(page.elapsed - page.clock) > 0.35) page.clock = page.elapsed
@@ -193,19 +181,23 @@ ScreenFrame {
             boundsBehavior: Flickable.StopAtBounds
 
             property bool browsing: false      // 用户在手动看别处
-            // 当前句原文的高度（折行后高于一个行格）：委托在排版定下来后写进来，follow 用它居中
-            property real currentTextHeight: page.pitch
 
-            // 目标位置：让第 i 句的顶边落在中线那一行（借 positionViewAtIndex 量，再还原，交给动画）。
-            // 折成两行的句子比一个行格高：把多出来的高度对半分，原文的中心仍停在中线那一行
-            //（译文挂在下面，不参与对齐）。
+            // 目标位置：让当前句的顶边落在中线那一行，交给动画。折成几行的句子比一个行格高：
+            // 把多出来的高度对半分，原文的中心仍停在中线那一行（译文挂在下面，不参与对齐）。
+            // 直接按这句的 y 算，不借 positionViewAtIndex 停到顶上再量：靠近末尾时那样量会被列表的下界夹住
             function follow(animated) {
                 if (lyrics.browsing || lyrics.count === 0 || !lyrics.visible || page.lyricIndex < 0)
                     return;
+                // 各句刚变的高度要到下一帧才排进位置：先排完再量，否则量到的是旧位置
+                lyrics.forceLayout();
                 const from = lyrics.contentY;
-                lyrics.positionViewAtIndex(page.lyricIndex, ListView.Beginning);
-                const extra = Math.max(0, (lyrics.currentTextHeight - page.pitch) / 2);
-                const to = lyrics.contentY - lyrics.focusOffset + extra;
+                let current = lyrics.itemAtIndex(page.lyricIndex) as LyricLine;
+                if (!current) {
+                    // 离得远、还没建出来（例如拖到很后面）：先跳过去把它建出来，量完再回到原处
+                    lyrics.positionViewAtIndex(page.lyricIndex, ListView.Center);
+                    current = lyrics.itemAtIndex(page.lyricIndex) as LyricLine;
+                }
+                const to = current.y - lyrics.focusOffset + Math.max(0, (current.textHeight - page.pitch) / 2);
                 lyrics.contentY = from;
                 followAnimation.stop();
                 if (!animated) {
@@ -214,6 +206,24 @@ ScreenFrame {
                 }
                 followAnimation.to = to;
                 followAnimation.start();
+            }
+            // 换句后各句换字号要重新排版：当前句放大、长句多折几行，上一句缩回，高度陆续变。每变一次都按新的高度
+            // 重新瞄准，正在滑就接着滑（只在开头量一次会停偏，变高时直接跳过去会丢掉滑动）。
+            // 当前句上面、屏上看得见的句子变高变矮时，把 contentY 挪同样多：下面的字留在原处，不跟着跳一下
+            property bool glidePending: false
+            function lineResized(item, oldHeight) {
+                if (lyrics.browsing || item.index > page.lyricIndex)
+                    return;
+                lyrics.glidePending = lyrics.glidePending || followAnimation.running;
+                followAnimation.stop();
+                if (item.index < page.lyricIndex && item.y + oldHeight > lyrics.contentY)
+                    lyrics.contentY = Math.max(lyrics.originY - lyrics.topMargin, lyrics.contentY + item.height - oldHeight);
+                Qt.callLater(lyrics.retarget);
+            }
+            function retarget() {
+                const animated = lyrics.glidePending;
+                lyrics.glidePending = false;
+                lyrics.follow(animated);
             }
             NumberAnimation {
                 id: followAnimation
@@ -282,7 +292,8 @@ ScreenFrame {
                 }
             }
 
-            delegate: Item {
+            delegate: LyricLine {}
+            component LyricLine: Item {
                 id: line
                 required property int index
                 required property var modelData
@@ -295,12 +306,13 @@ ScreenFrame {
                 readonly property real translationHeight:
                     line.translation.length > 0 ? Math.max(page.pitch, translationLabel.implicitHeight) : 0
                 height: line.textHeight + line.translationHeight
-                // 当前句换成 36px 后要重新排版（可能多折一行）：高度定下来再对一次中线，
-                // 否则 follow 用的是换字号前的旧高度，当前句会停低一行。
-                onCurrentChanged: if (line.current) lyrics.currentTextHeight = line.textHeight
-                onTextHeightChanged: if (line.current) {
-                    lyrics.currentTextHeight = line.textHeight;
-                    Qt.callLater(() => lyrics.follow(false));
+                // 换字号后的高度变化交给列表重新对准；刚建出来的那次不算
+                property real laidHeight: -1
+                onHeightChanged: {
+                    const old = line.laidHeight;
+                    line.laidHeight = line.height;
+                    if (old >= 0)
+                        lyrics.lineResized(line, old);
                 }
 
                 // 可点：悬停时整行淡色调 + 右侧这句的时间；点击跳到这句，右键出菜单。
@@ -354,13 +366,16 @@ ScreenFrame {
                     // Noto Sans CJK 的 Medium 接近粗体），换台机器整页歌词就显得发黑
                     font.weight: Font.Normal
                     // 没有时间轴的歌词没有「当前句」可比，整篇按正文色读
-                    color: line.current || !line.seekable ? Kirigami.Theme.textColor : Qt.alpha(Kirigami.Theme.textColor, Tokens.muted)
+                    property color ink: line.current || !line.seekable ? Kirigami.Theme.textColor : Qt.alpha(Kirigami.Theme.textColor, Tokens.muted)
+                    Behavior on ink { ColorAnimation { duration: Tokens.motionBase } }
+                    // 填色时原文只管排版，字由填色层画：原文还画在底下的话，强调色字的抗锯齿边缘会透出它的白边
+                    color: original.filling ? "transparent" : original.ink
                     wrapMode: Text.Wrap
-                    Behavior on color { ColorAnimation { duration: Tokens.motionBase } }
 
-                    // 逐字歌词：同样的字用强调色盖在当前句上，只露出唱过的部分。唱过的宽度 = fill × 各行字宽之和，
-                    // 按行依次分下去：前面的行整行露出，正在唱的行露一段。折成几行的长句也跟着换行走
+                    // 逐字歌词：唱过的宽度 = fill × 各行字宽之和，按行依次分下去：前面的行整行唱过，
+                    // 正在唱的行唱过一段。折成几行的长句也跟着换行走
                     readonly property bool singing: line.current && page.timed
+                    readonly property bool filling: original.singing && original.rows.length > 0
                     // 每行排出来的位置与字宽，排版时收集。只有当前句要用：成为当前句时字号变大，必然重排一次。
                     // 几何没变就不换数组，免得下面的副本整批重建
                     property var rows: []
@@ -380,18 +395,60 @@ ScreenFrame {
                         return original.topPadding + (original.verticalAlignment === Text.AlignBottom ? room : room / 2);
                     }
                     readonly property real sungWidth: page.fill * original.rows.reduce((sum, r) => sum + r.width, 0)
-                    Repeater {
-                        model: original.singing ? original.rows : []
-                        delegate: Item {
-                            required property var modelData
-                            required property int index
-                            readonly property real before: original.rows.slice(0, index).reduce((sum, r) => sum + r.width, 0)
-                            objectName: "sungRow"
-                            y: original.rowsTop + modelData.y
-                            width: Math.max(0, Math.min(modelData.width, original.sungWidth - before))
-                            height: modelData.height
-                            clip: true
-                            SungCopy { source: original; y: -parent.y }
+                    // 填色层：每行一条横带，带内在唱到的位置一分为二，左边强调色、右边正文色，两份副本互补拼出整句。
+                    // 横带上下接到相邻的行，首末两行与左右两头再放出半个字高：伸出行框的笔画（斜体、降部）不被裁掉
+                    Item {
+                        id: fillLayer
+                        objectName: "fillLayer"
+                        width: original.width
+                        height: original.height
+                        readonly property real bleed: original.font.pixelSize / 2
+                        Repeater {
+                            model: original.filling ? original.rows : []
+                            delegate: Item {
+                                id: band
+                                required property var modelData
+                                required property int index
+                                readonly property bool last: index === original.rows.length - 1
+                                readonly property real before: original.rows.slice(0, index).reduce((sum, r) => sum + r.width, 0)
+                                // 这一行唱过的宽度
+                                readonly property real sung: Math.max(0, Math.min(modelData.width, original.sungWidth - before))
+                                // 分界：整行唱完连行尾伸出的笔画一起归强调色，还没唱到的从行首之前就归正文色
+                                readonly property real split: band.sung >= modelData.width ? fillLayer.width + fillLayer.bleed
+                                    : band.sung <= 0 ? -fillLayer.bleed : band.sung
+                                readonly property real rowTop: original.rowsTop + modelData.y
+                                objectName: "sungRow"
+                                y: band.index === 0 ? band.rowTop - fillLayer.bleed : band.rowTop
+                                height: (band.last ? band.rowTop + modelData.height + fillLayer.bleed
+                                                   : original.rowsTop + original.rows[band.index + 1].y) - band.y
+                                width: fillLayer.width
+                                // 两半各是一份与原文同样排版的副本，外面套裁剪只露出自己那一段
+                                Repeater {
+                                    model: 2   // 0：唱过的（强调色），1：没唱的（正文色）
+                                    delegate: Item {
+                                        id: half
+                                        required property int index
+                                        readonly property bool sung: half.index === 0
+                                        x: half.sung ? -fillLayer.bleed : band.split
+                                        width: half.sung ? band.split + fillLayer.bleed
+                                                         : Math.max(0, fillLayer.width + fillLayer.bleed - band.split)
+                                        height: band.height
+                                        clip: true
+                                        Label {
+                                            objectName: half.sung ? "sungCopy" : "restCopy"
+                                            x: -half.x
+                                            y: -band.y
+                                            width: original.width
+                                            height: original.height
+                                            verticalAlignment: original.verticalAlignment
+                                            wrapMode: original.wrapMode
+                                            text: original.text
+                                            font: original.font
+                                            color: half.sung ? Tokens.accent : original.ink
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

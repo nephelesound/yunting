@@ -67,7 +67,7 @@ Window {
     readonly property color backing: lyricsWindow.darkInk ? "white" : "black"
     // 唱到的字：字色本身，或系统强调色、几种固定的中间调。强调色取色相，饱和度至少 70%、亮度落在 50%–60%：
     // 原样的强调色可能很深或很灰，与半透明的字分不开
-    readonly property color accent: Kirigami.Theme.highlightColor
+    readonly property color accent: Tokens.accent
     readonly property var fills: [lyricsWindow.ink,
         Qt.hsla(lyricsWindow.accent.hslHue, Math.max(0.7, lyricsWindow.accent.hslSaturation),
                 Math.max(0.5, Math.min(0.6, lyricsWindow.accent.hslLightness)), 1)].concat(Tokens.desktopLyricColors)
@@ -376,7 +376,7 @@ Window {
                 Tool {
                     iconName: "view-list-text"
                     // 开着用强调色的图标表示，不用勾选底（勾选底是又一层框，且各控件样式画得不一样）
-                    tint: lyricsWindow.showSecond ? Kirigami.Theme.highlightColor : lyricsWindow.ink
+                    tint: lyricsWindow.showSecond ? Tokens.accent : lyricsWindow.ink
                     text: lyricsWindow.showSecond ? "只显示当前句" : "显示译文或下一句"
                     onClicked: lyricsWindow.showSecond = !lyricsWindow.showSecond
                 }

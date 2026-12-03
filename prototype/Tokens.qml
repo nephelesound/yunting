@@ -6,6 +6,11 @@ import QtQuick
 import org.kde.kirigami as Kirigami
 
 QtObject {
+    // 系统强调色本身（Active 组）。Kirigami.Theme.highlightColor 在窗口失焦时换成「窗口底色混一点强调色」，
+    // 那是给选区用的；唱到的歌词这类强调要在失焦时同样看得清
+    readonly property SystemPalette activePalette: SystemPalette { colorGroup: SystemPalette.Active }
+    readonly property color accent: activePalette.highlight
+
     // 间距：只允许这五档
     readonly property int space1: 4    // 紧贴：标签内边距、图标与文字
     readonly property int space2: 8    // 同组元素
