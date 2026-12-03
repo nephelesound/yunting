@@ -85,6 +85,11 @@ struct ListenTogetherCommand {
     qint64 serverSeq = 0;   // serverSeq
 };
 
+// commandType, case-insensitive. Previous covers the official PREVIOUS and the
+// older PREV; Seek is the older lowercase `seek`.
+enum class ListenTogetherCommandKind { Unknown, Goto, Next, Previous, Seek, Progress, Play, Pause };
+ListenTogetherCommandKind commandKind(const QString &commandType);
+
 struct ListenTogetherVersion {
     qint64 userId = 0;  // playlist.version[].userId
     qint64 version = 0; // playlist.version[].version

@@ -43,11 +43,9 @@ QtObject {
             link.room.syncQueue(link.ids(link.playback.queue));
     }
 
-    function apply(type, songId, progressMs, playing) {
-        const kind = type.toLowerCase();
+    // kind：goto / progress / play / pause（C++ 已归一）；playing 已按 kind 定好
+    function apply(kind, songId, progressMs, playing) {
         const progressOnly = kind === "progress";
-        const explicitSeek = progressOnly || kind === "seek" || kind === "goto"
-            || kind === "next" || kind === "previous" || kind === "prev";
         if (progressOnly && link.playback.current?.id !== songId)
             return;
         const engine = link.playback.engine;
@@ -69,11 +67,11 @@ QtObject {
             // A missing or unplayable target must not restart the previous song.
             engine.playing = false;
         } else {
-            // Explicit seeks apply even within the normal drift tolerance.
-            if (explicitSeek || Math.abs(engine.position - progressMs / 1000) > 2)
+            // 切歌、拖进度照对方的位置；播放 / 暂停时差得多（超过 2 秒）才跟
+            if (kind === "goto" || progressOnly || Math.abs(engine.position - progressMs / 1000) > 2)
                 engine.seek(progressMs / 1000);
             if (!progressOnly)
-                engine.playing = kind === "pause" ? false : kind === "play" ? true : playing;
+                engine.playing = playing;
         }
         link.applying = false;
         link.room.setRemoteApplying(false);
@@ -82,7 +80,7 @@ QtObject {
     readonly property Connections _room: Connections {
         target: link.room
         function onTracksChanged() { link.adopt(); }
-        function onCommandReceived(type, songId, progressMs, playing) { link.apply(type, songId, progressMs, playing); }
+        function onCommandReceived(kind, songId, progressMs, playing) { link.apply(kind, songId, progressMs, playing); }
     }
     // 刚建好房间、房间里还没有歌：房主把手上的队列带进去
     readonly property Connections _inRoom: Connections {

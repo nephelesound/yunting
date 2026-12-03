@@ -104,14 +104,21 @@ QVariantList roomUsers(const QList<sdk::ListenTogetherUser> &users)
     return values;
 }
 
-bool isCommandType(const QString &type, const char *name)
-{
-    return type.compare(QLatin1String(name), Qt::CaseInsensitive) == 0;
-}
+using CommandKind = sdk::ListenTogetherCommandKind;
 
-bool isRelativeSkip(const QString &type)
+// QML applies a song change, a same-song seek or a progress update all as an exact position.
+QString playbackKind(CommandKind kind)
 {
-    return isCommandType(type, "NEXT") || isCommandType(type, "PREVIOUS") || isCommandType(type, "PREV");
+    switch (kind) {
+    case CommandKind::Progress:
+        return QStringLiteral("progress");
+    case CommandKind::Play:
+        return QStringLiteral("play");
+    case CommandKind::Pause:
+        return QStringLiteral("pause");
+    default:
+        return QStringLiteral("goto");
+    }
 }
 
 } // namespace
@@ -151,7 +158,15 @@ ListenTogether::ListenTogether(NcmClient *client, Store *store, AudioEngine *aud
     updateIdentity();
 
     connect(m_audio, &AudioEngine::trackChanged, this, &ListenTogether::onAudioTrackChanged);
-    connect(m_audio, &AudioEngine::playingChanged, this, &ListenTogether::onAudioPlayingChanged);
+    connect(m_audio, &AudioEngine::playingChanged, this, [this] { queueLocalPlaybackReport(); });
+    // A guest's EOF or media failure must not pause the host. Both stop playback
+    // just before the signal, so the queued PAUSE is still pending here.
+    const auto dropGuestStop = [this] {
+        if (m_inRoom && !m_host && !m_localPlaybackFormerSongId)
+            m_localPlaybackTimer->stop();
+    };
+    connect(m_audio, &AudioEngine::finished, this, dropGuestStop);
+    connect(m_audio, &AudioEngine::failed, this, dropGuestStop);
     connect(m_audio, &AudioEngine::seeked, this, &ListenTogether::onAudioSeeked);
 
     connect(m_store, &Store::loggedOut, this, [this] {
@@ -858,12 +873,12 @@ void ListenTogether::applyCommand(const sdk::ListenTogetherCommand &command)
     // 自己的回声也推进序号，但不再应用。
     m_lastServerSeq = command.serverSeq;
 
-    const QString &type = command.commandType;
-    const bool progressOnly = isCommandType(type, "PROGRESS");
-    const bool transport = isCommandType(type, "PLAY") || isCommandType(type, "PAUSE")
-        || isCommandType(type, "seek");
-    if (!progressOnly && !transport && !isCommandType(type, "GOTO") && !isRelativeSkip(type))
+    const CommandKind kind = remoteKind(command);
+    if (kind == CommandKind::Unknown)
         return;
+    const bool progressOnly = kind == CommandKind::Progress;
+    const bool transport =
+        kind == CommandKind::Play || kind == CommandKind::Pause || kind == CommandKind::Seek;
     // Transport from a guest still on the previous song must not undo the host's track change.
     const bool targetsCurrentSong = command.targetSongId == currentSongId();
     if ((progressOnly && (command.targetSongId <= 0 || !targetsCurrentSong))
@@ -879,7 +894,7 @@ void ListenTogether::applyCommand(const sdk::ListenTogetherCommand &command)
         const sdk::ListenTogetherCommand pending = command;
         // 指令里的歌不在当前队列：先补这一首的详情，取不到也照样通知界面。
         fetchSongDetails({command.targetSongId},
-                         [this, generation, pending](bool /*ok*/,
+                         [this, generation, pending, kind](bool /*ok*/,
                                                      const QHash<qint64, QVariantMap> &details) {
             if (!m_inRoom || generation != m_generation || pending.serverSeq != m_lastPlaybackSeq)
                 return;
@@ -888,25 +903,30 @@ void ListenTogether::applyCommand(const sdk::ListenTogetherCommand &command)
                 m_tracks.append(details.value(pending.targetSongId));
                 emit tracksChanged();
             }
-            emitCommand(pending);
+            emitCommand(pending, kind);
         });
         return;
     }
 
-    emitCommand(command);
+    emitCommand(command, kind);
 }
 
-void ListenTogether::emitCommand(const sdk::ListenTogetherCommand &command)
+sdk::ListenTogetherCommandKind ListenTogether::remoteKind(const sdk::ListenTogetherCommand &command) const
 {
-    // A guest's same-song GOTO at zero is the official seek-to-start command.
-    // It does not carry the authority to pause the host. The host's initial
-    // same-song GOTO to a newly joined guest still seeds playback as before.
-    const bool guestSeekToStart = m_host && isCommandType(command.commandType, "GOTO")
-        && command.progress == 0 && command.targetSongId > 0
-        && command.formerSongId == command.targetSongId && command.targetSongId == currentSongId();
-    const QString type = guestSeekToStart ? QStringLiteral("PROGRESS") : command.commandType;
-    const bool relative = isRelativeSkip(type);
-    const bool songChange = relative || isCommandType(type, "GOTO");
+    const CommandKind kind = sdk::commandKind(command.commandType);
+    // A guest's same-song GOTO at zero is the official seek-to-start command. It
+    // does not carry the authority to pause the host. The host's same-song GOTO
+    // to a newly joined guest still seeds the guest's playback state.
+    const bool guestSeekToStart = m_host && kind == CommandKind::Goto && command.progress == 0
+        && command.targetSongId > 0 && command.formerSongId == command.targetSongId
+        && command.targetSongId == currentSongId();
+    return guestSeekToStart ? CommandKind::Progress : kind;
+}
+
+void ListenTogether::emitCommand(const sdk::ListenTogetherCommand &command, CommandKind kind)
+{
+    const bool relative = kind == CommandKind::Next || kind == CommandKind::Previous;
+    const bool songChange = relative || kind == CommandKind::Goto;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     // 一次“下一首”可能同时产生 NEXT 和 GOTO 两条命令。目标相同时只应用第一条，
     // 否则会连跳两首；PLAY/PAUSE/seek 不参与去重。
@@ -924,16 +944,17 @@ void ListenTogether::emitCommand(const sdk::ListenTogetherCommand &command)
         m_lastRemoteWasRelative = relative;
     }
 
-    // 兼容 PLAY / PLAYING 两种写法；PAUSE 等其余值一律按未播放处理。
-    const bool playing =
-        command.playStatus.compare(QStringLiteral("PLAY"), Qt::CaseInsensitive) == 0
-        || command.playStatus.compare(QStringLiteral("PLAYING"), Qt::CaseInsensitive) == 0;
+    // PLAY / PAUSE 自己就是播放状态；其余看 playStatus，兼容 PLAY / PLAYING 两种写法。
+    const bool playing = kind == CommandKind::Play
+        || (kind != CommandKind::Pause
+            && (command.playStatus.compare(QStringLiteral("PLAY"), Qt::CaseInsensitive) == 0
+                || command.playStatus.compare(QStringLiteral("PLAYING"), Qt::CaseInsensitive) == 0));
     // 对方发指令时在 progress 处；正在放的话，到我们这里已经往前走了一段。serverSeq 是服务器收到
     // 指令的毫秒时间戳：在十分钟以内才认（不像时间戳、或时钟差得离谱时不补，按原位置）
     qint64 progress = command.progress;
     if (playing && command.serverSeq > 1000000000000LL && std::abs(now - command.serverSeq) < 600000)
         progress += std::max<qint64>(0, now - command.serverSeq);
-    emit commandReceived(type, static_cast<double>(command.targetSongId),
+    emit commandReceived(playbackKind(kind), static_cast<double>(command.targetSongId),
                          static_cast<double>(progress), playing);
 }
 
@@ -1019,15 +1040,6 @@ void ListenTogether::onAudioTrackChanged()
     m_lastSongId = target;
     queueLocalPlaybackReport(former);
     updateShareUrl();
-}
-
-void ListenTogether::onAudioPlayingChanged()
-{
-    const bool playing = m_audio->playing();
-    // The guest's EOF or media failure must not pause the host.
-    if (m_inRoom && !m_host && !playing && m_audio->stoppingForMedia())
-        return;
-    queueLocalPlaybackReport();
 }
 
 void ListenTogether::queueLocalPlaybackReport(std::optional<qint64> formerSongId)

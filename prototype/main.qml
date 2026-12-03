@@ -189,7 +189,7 @@ Kirigami.ApplicationWindow {
     Playback {
         id: playback
         engine: root.backend ? root.backend.audio : simEngine
-        followingPairHost: listenLink.followingPairHost
+        holdAtEnd: listenLink.followingPairHost
         vip: root.vip
         onBlocked: (track, reason) => {
             if (reason === "paid")

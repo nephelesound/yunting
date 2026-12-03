@@ -55,8 +55,6 @@ public:
 
     QVariantMap track() const { return m_track; }
     bool playing() const { return m_playing; }
-    // True only while playingChanged is emitted for EOF or a media failure.
-    bool stoppingForMedia() const { return m_stoppingForMedia; }
     double position() const;
     // 曲目未加载完时用 track.dur（SimEngine 同款回退）
     double duration() const;
@@ -144,7 +142,6 @@ private:
     void handleProperty(const QString &name, const QVariant &value);
     void onFileLoaded();
     void onEndFile(const QString &reason);
-    void stopForMedia();
     void seekNow(double target);   // 文件已载入：发跳转，落地前进度报目标
     bool seekInFlight() const;
     void setPaused(bool paused);
@@ -183,7 +180,6 @@ private:
     bool m_fileLoaded = false;
     bool m_atEof = false;
     bool m_finishedEmitted = false;
-    bool m_stoppingForMedia = false;
     QString m_sourceUrl;
     // 滑条刻度 0–1；写入 mpv 时直接乘 100
     double m_volume = 0.7;

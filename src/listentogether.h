@@ -24,6 +24,7 @@ class QTimer;
 namespace ncm::sdk {
 struct Error;
 struct ListenTogetherCommand;
+enum class ListenTogetherCommandKind;
 struct ListenTogetherPlaylist;
 struct ListenTogetherRoom;
 struct ListenTogetherSync;
@@ -87,8 +88,9 @@ signals:
     void userInvited(double userId);
     void statisticsChanged();
     void unplayableChanged();
-    // 服务器下发的播放指令；type 保留服务器原样（QML 自己转小写）。
-    void commandReceived(QString type, double songId, double progressMs, bool playing);
+    // 对方的播放指令。kind：goto（切歌或精确定位）/ progress（只改位置）/ play / pause；
+    // playing 已按 kind 定好，progressMs 已补上在路上的时间。
+    void commandReceived(QString kind, double songId, double progressMs, bool playing);
 
 private:
     void setBusy(bool busy);
@@ -112,7 +114,9 @@ private:
     void applySync(const ncm::sdk::ListenTogetherSync &sync);
     void applyPlaylist(const ncm::sdk::ListenTogetherPlaylist &playlist);
     void applyCommand(const ncm::sdk::ListenTogetherCommand &command);
-    void emitCommand(const ncm::sdk::ListenTogetherCommand &command);
+    ncm::sdk::ListenTogetherCommandKind remoteKind(const ncm::sdk::ListenTogetherCommand &command) const;
+    void emitCommand(const ncm::sdk::ListenTogetherCommand &command,
+                     ncm::sdk::ListenTogetherCommandKind kind);
     // 488：房间已失效（被解散、过期）。立刻离开，提示一次，不再重试
     bool expireIfGone(const ncm::sdk::Error &error);
     qint64 otherUid() const;
@@ -124,7 +128,6 @@ private:
                           std::function<void(bool, const QHash<qint64, QVariantMap> &)> callback);
 
     void onAudioTrackChanged();
-    void onAudioPlayingChanged();
     void onAudioSeeked();
     void queueLocalPlaybackReport(std::optional<qint64> formerSongId = std::nullopt);
     void flushLocalPlaybackReport();

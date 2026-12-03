@@ -511,6 +511,26 @@ Result<ListenTogetherCheck> parseRoomCheck(const QJsonObject &root)
     return Result<ListenTogetherCheck>::success(std::move(check));
 }
 
+ListenTogetherCommandKind commandKind(const QString &commandType)
+{
+    using Kind = ListenTogetherCommandKind;
+    static const std::pair<const char *, Kind> kinds[] = {
+        {"GOTO", Kind::Goto},
+        {"NEXT", Kind::Next},
+        {"PREVIOUS", Kind::Previous},
+        {"PREV", Kind::Previous},
+        {"SEEK", Kind::Seek},
+        {"PROGRESS", Kind::Progress},
+        {"PLAY", Kind::Play},
+        {"PAUSE", Kind::Pause},
+    };
+    for (const auto &[name, kind] : kinds) {
+        if (commandType.compare(QLatin1String(name), Qt::CaseInsensitive) == 0)
+            return kind;
+    }
+    return Kind::Unknown;
+}
+
 Result<ListenTogetherSync> parseSyncPlaylist(const QJsonObject &root)
 {
     const QString rootPath = QStringLiteral("listenTogether.sync");

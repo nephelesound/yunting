@@ -22,7 +22,7 @@ QtObject {
     readonly property var statistics: room.state === "together" ? { listenCount: 12, totalSeconds: 12300 } : ({})
     readonly property var unplayableIds: room.state === "together" ? [903, 905] : []
 
-    signal commandReceived(string type, real songId, real progressMs, bool playing)
+    signal commandReceived(string kind, real songId, real progressMs, bool playing)
     signal userInvited(real userId)
     signal leftRoom()
 

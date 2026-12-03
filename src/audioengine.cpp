@@ -13,7 +13,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPointer>
-#include <QScopedValueRollback>
 #include <QTimer>
 #include <QUrlQuery>
 #include <QVariantAnimation>
@@ -626,7 +625,7 @@ void AudioEngine::resolveUrl(double songId)
             return;
         if (url.isEmpty()) {
             self->m_failed = true;
-            self->stopForMedia();
+            self->setPlaying(false);   // 取址失败不是播放中：界面必须回到暂停态
             emit self->failed(QStringLiteral("暂时无法播放这首歌"));
             return;
         }
@@ -666,7 +665,7 @@ void AudioEngine::startSource(const QString &url, const QString &level, int bitr
     if (isMpvError(reply)) {
         if (!m_failed) {
             m_failed = true;
-            stopForMedia();
+            setPlaying(false);
             emit failed(QStringLiteral("暂时无法播放这首歌"));
         }
         qWarning() << "mpv loadfile failed:"
@@ -764,23 +763,17 @@ void AudioEngine::onEndFile(const QString &reason)
             return;
         m_finishedEmitted = true;
         scrobbleFinish();
-        stopForMedia();
+        setPlaying(false);
         emit finished();
     } else if (reason == QLatin1String("error")) {
         if (m_failed)
             return;
         m_failed = true;
-        stopForMedia();
+        setPlaying(false);
         emit failed(QStringLiteral("暂时无法播放这首歌"));
         qWarning() << "playback error";
     }
     // STOP（切歌）不是播放结束
-}
-
-void AudioEngine::stopForMedia()
-{
-    const QScopedValueRollback stopping(m_stoppingForMedia, true);
-    setPlaying(false);
 }
 
 void AudioEngine::scrobbleStart()

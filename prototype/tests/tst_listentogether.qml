@@ -24,7 +24,7 @@ Item {
             property var synced: []
             property var applyingLog: []
             signal stateChanged()
-            signal commandReceived(string type, real songId, real progressMs, bool playing)
+            signal commandReceived(string kind, real songId, real progressMs, bool playing)
             function syncQueue(ids) { synced = synced.concat([ids]); }
             function setRemoteApplying(applying) { applyingLog = applyingLog.concat([applying]); }
         }
@@ -39,7 +39,7 @@ Item {
             const playback = playbackComponent.createObject(root, { engine: engine });
             const room = roomComponent.createObject(root, { host: host });
             const link = linkComponent.createObject(root, { room: room, playback: playback });
-            playback.followingPairHost = Qt.binding(() => link.followingPairHost);
+            playback.holdAtEnd = Qt.binding(() => link.followingPairHost);
             return { engine: engine, playback: playback, room: room };
         }
 
@@ -75,7 +75,7 @@ Item {
         function test_remoteGotoPlaysTheTrack() {
             const t = make(false);
             t.room.tracks = root.tracks;
-            t.room.commandReceived("GOTO", 3, 42000, true);
+            t.room.commandReceived("goto", 3, 42000, true);
             compare(t.playback.current.id, 3);
             compare(t.engine.position, 42);
             verify(t.engine.playing);
@@ -90,7 +90,7 @@ Item {
             compare(t.playback.current.id, 1);
             compare(t.engine.position, 200);
 
-            t.room.commandReceived("GOTO", 2, 3000, true);
+            t.room.commandReceived("goto", 2, 3000, true);
             compare(t.playback.current.id, 2);
             compare(t.engine.position, 3);
             verify(t.engine.playing);
@@ -112,14 +112,10 @@ Item {
             verify(t.engine.playing);
         }
 
-        function test_remoteSkipUsesExactPosition_data() {
-            return [{ tag: "NEXT" }, { tag: "PREVIOUS" }, { tag: "PREV" }];
-        }
-
-        function test_remoteSkipUsesExactPosition(data) {
+        function test_remoteGotoUsesExactPosition() {
             const t = make(false);
             t.playback.play(root.tracks, 1);
-            t.room.commandReceived(data.tag, 1, 1500, true);
+            t.room.commandReceived("goto", 1, 1500, true);
             compare(t.playback.current.id, 1);
             compare(t.engine.position, 1.5);
             verify(t.engine.playing);
@@ -129,7 +125,7 @@ Item {
             const t = make(false);
             t.playback.play(root.tracks, 0);
             t.engine.seek(10);
-            t.room.commandReceived("PREVIOUS", 4, 42000, true);
+            t.room.commandReceived("goto", 4, 42000, true);
             compare(t.playback.current.id, 1);
             compare(t.engine.position, 10);
             verify(!t.engine.playing);
@@ -147,7 +143,7 @@ Item {
             t.playback.play(root.tracks, 0);
             t.engine.playing = data.playing;
             t.engine.seek(10);
-            t.room.commandReceived("PROGRESS", 1, 11000, !data.playing);
+            t.room.commandReceived("progress", 1, 11000, !data.playing);
             compare(t.engine.position, 11);
             compare(t.engine.playing, data.playing);
             compare(t.room.applyingLog, [true, false]);
@@ -157,7 +153,7 @@ Item {
             const t = make(false);
             t.playback.play(root.tracks, 1);
             t.engine.seek(10);
-            t.room.commandReceived("PROGRESS", 1, 42000, true);
+            t.room.commandReceived("progress", 1, 42000, true);
             compare(t.playback.current.id, 2);
             compare(t.engine.position, 10);
             compare(t.room.applyingLog, []);
@@ -169,7 +165,7 @@ Item {
             t.room.tracks = root.tracks;
             t.playback.play(root.tracks, 0);
             t.engine.seek(10);
-            t.room.commandReceived("PAUSE", 1, 11000, false);
+            t.room.commandReceived("pause", 1, 11000, false);
             verify(!t.engine.playing);
             compare(t.engine.position, 10);
         }

@@ -475,6 +475,21 @@ private slots:
         QCOMPARE(result.error.path, QStringLiteral("listenTogether.sync.data"));
     }
 
+    void classifiesCommandTypes()
+    {
+        using Kind = ListenTogetherCommandKind;
+        QCOMPARE(commandKind(QStringLiteral("GOTO")), Kind::Goto);
+        QCOMPARE(commandKind(QStringLiteral("NEXT")), Kind::Next);
+        QCOMPARE(commandKind(QStringLiteral("PREVIOUS")), Kind::Previous);
+        QCOMPARE(commandKind(QStringLiteral("PREV")), Kind::Previous);
+        QCOMPARE(commandKind(QStringLiteral("seek")), Kind::Seek);
+        QCOMPARE(commandKind(QStringLiteral("PROGRESS")), Kind::Progress);
+        QCOMPARE(commandKind(QStringLiteral("play")), Kind::Play);
+        QCOMPARE(commandKind(QStringLiteral("PAUSE")), Kind::Pause);
+        QCOMPARE(commandKind(QStringLiteral("REPLACE")), Kind::Unknown);
+        QCOMPARE(commandKind(QString()), Kind::Unknown);
+    }
+
     void parsesPrivileges()
     {
         const auto result = parsePrivileges(envelope(QJsonObject{
