@@ -274,6 +274,52 @@ private slots:
         QVERIFY2(clock.elapsed() < 6000, "重试太慢");
     }
 
+    // 只收 POST 的读请求（取播放地址等）与 get 同一节奏重试：放久了、睡醒后网络还没回来时，
+    // 一次连不上不该直接「无法播放」并报离线（#18）。写请求照旧只发一次
+    void weapiReadRetriesButWriteDoesNot()
+    {
+        FakeApi api;
+        QVERIFY(api.listen(QHostAddress::LocalHost));
+        api.script = QQueue<int>({503, 200});
+        NcmClient client;
+        client.setApiBase(baseUrl(&api));
+        Outcome read;
+        client.queryWeapi("song/enhance/player/url/v1", {}, false,
+                          [&](const QJsonDocument &, bool ok) { read.record(ok, false); });
+        QVERIFY(wait(read));
+        QCOMPARE(read.ok, true);
+        QVERIFY(api.script.isEmpty());
+
+        api.script = QQueue<int>({503, 200});
+        Outcome write;
+        client.postWeapi("song/like", {}, false,
+                         [&](const QJsonDocument &, bool ok) { write.record(ok, false); });
+        QVERIFY(wait(write));
+        QCOMPARE(write.ok, false);
+        QCOMPARE(api.script.size(), 1);   // 只发了一次
+    }
+
+    void weapiReadRetriesRefusedConnection()
+    {
+        NcmClient client;
+        client.setApiBase(QStringLiteral("http://127.0.0.1:%1/").arg(deadPort()));
+        Outcome out;
+        int finished = 0;
+        connect(&client, &NcmClient::requestFinished, [&](bool, bool net) {
+            ++finished;
+            out.networkFailure = net;
+        });
+        QElapsedTimer clock;
+        clock.start();
+        client.queryWeapi("song/enhance/player/url/v1", {}, false,
+                          [&](const QJsonDocument &, bool ok) { out.record(ok, out.networkFailure); });
+        QVERIFY(wait(out));
+        QCOMPARE(out.ok, false);
+        QCOMPARE(out.networkFailure, true);
+        QCOMPARE(finished, 1);   // 离线只按最后一次算，中间的失败不报
+        QVERIFY2(clock.elapsed() >= 3400, "重试间隔合计不足 3.5s");
+    }
+
 private:
     static QString baseUrl(const FakeApi *api)
     {

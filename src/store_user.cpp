@@ -45,8 +45,8 @@ void Store::requestUser(const QString &key, double uid)
                 done(state->user, true);
             };
 
-            m_client->postWeapi(QStringLiteral("v1/user/detail/%1").arg(qlonglong(uid)), {}, true,
-                                [state, finish](const QJsonDocument &doc, bool ok) {
+            m_client->queryWeapi(QStringLiteral("v1/user/detail/%1").arg(qlonglong(uid)), {}, true,
+                                 [state, finish](const QJsonDocument &doc, bool ok) {
                 const QJsonObject root = body(doc);
                 const QString privacy = Store::privacyMessage(root);
                 if (!privacy.isEmpty()) {
@@ -67,13 +67,13 @@ void Store::requestUser(const QString &key, double uid)
                 finish();
             });
 
-            m_client->postWeapi(QStringLiteral("user/playlist"),
-                                QJsonObject{{"uid", num(uid)},
-                                            {"limit", QStringLiteral("1000")},
-                                            {"offset", QStringLiteral("0")},
-                                            {"includeVideo", true}},
-                                true,
-                                [state, finish, uid](const QJsonDocument &doc, bool ok) {
+            m_client->queryWeapi(QStringLiteral("user/playlist"),
+                                 QJsonObject{{"uid", num(uid)},
+                                             {"limit", QStringLiteral("1000")},
+                                             {"offset", QStringLiteral("0")},
+                                             {"includeVideo", true}},
+                                 true,
+                                 [state, finish, uid](const QJsonDocument &doc, bool ok) {
                 const QJsonObject root = body(doc);
                 const QString privacy = Store::privacyMessage(root);
                 if (!privacy.isEmpty()) {

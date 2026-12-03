@@ -245,12 +245,12 @@ void Store::requestInbox(int offset)
     const quint64 epoch = m_epoch;
     const quint64 token = offset > 0 ? m_requests.token(QStringLiteral("inbox"))
                                      : m_requests.begin(QStringLiteral("inbox"));
-    m_client->postWeapi(QStringLiteral("msg/private/users"),
-                        QJsonObject{{"offset", offset},
-                                    {"limit", 30},
-                                    {"total", QStringLiteral("true")}},
-                        true,
-                        [this, offset, epoch, token](const NcmClient::Response &response) {
+    m_client->queryWeapi(QStringLiteral("msg/private/users"),
+                         QJsonObject{{"offset", offset},
+                                     {"limit", 30},
+                                     {"total", QStringLiteral("true")}},
+                         true,
+                         [this, offset, epoch, token](const NcmClient::Response &response) {
         if (epoch != m_epoch || !m_requests.current(QStringLiteral("inbox"), token))
             return;
         const QString failure = requestFailure(response);
@@ -281,13 +281,13 @@ void Store::requestInboxThread(double userId, qint64 before)
     const quint64 epoch = m_epoch;
     const quint64 token = before > 0 ? m_requests.token(QStringLiteral("inboxThread"))
                                      : m_requests.begin(QStringLiteral("inboxThread"));
-    m_client->postWeapi(QStringLiteral("msg/private/history"),
-                        QJsonObject{{"userId", num(userId)},
-                                    {"limit", 30},
-                                    {"time", QString::number(before)},
-                                    {"total", QStringLiteral("true")}},
-                        true,
-                        [this, userId, before, epoch, token](const NcmClient::Response &response) {
+    m_client->queryWeapi(QStringLiteral("msg/private/history"),
+                         QJsonObject{{"userId", num(userId)},
+                                     {"limit", 30},
+                                     {"time", QString::number(before)},
+                                     {"total", QStringLiteral("true")}},
+                         true,
+                         [this, userId, before, epoch, token](const NcmClient::Response &response) {
         if (epoch != m_epoch || !m_requests.current(QStringLiteral("inboxThread"), token))
             return;
         const QString failure = requestFailure(response);

@@ -240,9 +240,26 @@ bool NcmClient::flushCredentials(int timeoutMs)
     return m_vault->waitForPending(timeoutMs);
 }
 
-// POST 的共同部分：写请求不重试，重复发送会产生副作用（红心、打卡、改歌单）。
+namespace {
+// 读请求的重试节奏：最多 3 次，间隔 0.5 / 1 / 2 秒
+constexpr int MaxRetries = 3;
+const int RetryDelaysMs[] = {500, 1000, 2000};
+
+// 断网、超时与 5xx 值得再试；但响应体明确给了非 200 的业务码（例如 250 设备风控）时，
+// 重试只会放大风控，按业务失败直接交给调用方
+bool retryable(bool networkError, int status, const QJsonDocument &doc)
+{
+    const QJsonObject object = doc.object();
+    const bool businessReject = object.contains(QStringLiteral("code"))
+        && object.value(QStringLiteral("code")).toInt() != 200;
+    return (networkError || status >= 500) && !businessReject;
+}
+} // namespace
+
+// POST 的共同部分。写请求（attempt < 0）不重试，重复发送会产生副作用（红心、打卡、改歌单）；
+// 只收 POST 的读请求（queryWeapi）与 get 一样重试，attempt 是第几次重试。
 void NcmClient::postRaw(const QUrl &url, const QByteArray &body, const QString &cookie,
-                        ResponseCallback callback, bool keepCookies)
+                        ResponseCallback callback, bool keepCookies, int attempt)
 {
     QNetworkRequest req(url);
     req.setRawHeader("Referer", Referer);
@@ -264,7 +281,8 @@ void NcmClient::postRaw(const QUrl &url, const QByteArray &body, const QString &
     timer.start();
     const quint64 authGeneration = m_authGeneration;
     QNetworkReply *reply = m_nam->post(req, body);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, callback, keepCookies, timer, url, authGeneration] {
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, callback, keepCookies, timer, url, body, cookie, attempt, authGeneration] {
         reply->deleteLater();
         Response response;
         response.networkFailure = isNetworkError(*reply);
@@ -274,6 +292,15 @@ void NcmClient::postRaw(const QUrl &url, const QByteArray &body, const QString &
         response.doc = QJsonDocument::fromJson(raw, &parseError);
         response.parsed = parseError.error == QJsonParseError::NoError;
         response.ok = response.parsed && response.httpStatus > 0 && response.httpStatus < 400;
+        if (attempt >= 0 && attempt < MaxRetries && callbackContextAlive()
+            && retryable(response.networkFailure, response.httpStatus, response.doc)) {
+            QTimer::singleShot(RetryDelaysMs[attempt], this,
+                               [this, url, body, cookie, callback, keepCookies, attempt] {
+                if (callbackContextAlive())
+                    postRaw(url, body, cookie, callback, keepCookies, attempt + 1);
+            });
+            return;
+        }
         if (reply->error() != QNetworkReply::NoError)
             qWarning() << "write failed:" << reply->error()
                        << reply->url().toString(QUrl::RemoveQuery);
@@ -322,6 +349,28 @@ void NcmClient::postWeapi(const QString &path, const QJsonObject &payload, bool 
 void NcmClient::postWeapi(const QString &path, const QJsonObject &payload, bool personal,
                           ResponseCallback callback, bool keepCookies)
 {
+    sendWeapi(path, payload, personal, std::move(callback), keepCookies, false);
+}
+
+void NcmClient::queryWeapi(const QString &path, const QJsonObject &payload, bool personal,
+                           GetCallback callback)
+{
+    queryWeapi(path, payload, personal,
+               [callback](const Response &response) {
+        if (callback)
+            callback(response.doc, response.ok);
+    });
+}
+
+void NcmClient::queryWeapi(const QString &path, const QJsonObject &payload, bool personal,
+                           ResponseCallback callback)
+{
+    sendWeapi(path, payload, personal, std::move(callback), true, true);
+}
+
+void NcmClient::sendWeapi(const QString &path, const QJsonObject &payload, bool personal,
+                          ResponseCallback callback, bool keepCookies, bool read)
+{
     const QString csrf = m_jar.value(QStringLiteral("__csrf"));
     QJsonObject body = payload;
     if (!csrf.isEmpty())
@@ -341,7 +390,7 @@ void NcmClient::postWeapi(const QString &path, const QJsonObject &payload, bool 
             callback(Response{});
         return;
     }
-    postRaw(url, form, cookie, callback, keepCookies);
+    postRaw(url, form, cookie, callback, keepCookies, read ? 0 : -1);
 }
 
 void NcmClient::postForm(const QString &path, const QUrlQuery &form, bool personal,
@@ -485,12 +534,6 @@ NcmClient::Failure NcmClient::failureOf(const Response &response)
     return Failure::None;
 }
 
-namespace {
-// 重试节奏：最多 3 次，间隔 0.5 / 1 / 2 秒
-constexpr int MaxRetries = 3;
-const int RetryDelaysMs[] = {500, 1000, 2000};
-} // namespace
-
 bool NcmClient::isNetworkError(const QNetworkReply &reply)
 {
     // 「网络原因」= 没拿到 HTTP 状态：连接被拒/无路由、DNS 失败、超时。
@@ -588,10 +631,7 @@ void NcmClient::startGet(const QString &path, const QUrlQuery &query, bool perso
         const bool hasCode = parsed && object.contains(QStringLiteral("code"));
         const int code = hasCode ? object.value(QStringLiteral("code")).toInt() : 200;
         const bool businessReject = hasCode && code != 200;
-        // 网络失败或 5xx 可以重试；但如果响应体明确给了非 200 的业务码（例如 250 设备风控），
-        // 重试只会放大风控，必须按业务失败直接交给调用方。
-        const bool retryable = (networkError || status >= 500) && !businessReject;
-        if (retryable && attempt < MaxRetries && callbackContextAlive()) {
+        if (retryable(networkError, status, doc) && attempt < MaxRetries && callbackContextAlive()) {
             QTimer::singleShot(RetryDelaysMs[attempt], this,
                                [this, path, query, personal, attempt, callback, credentials] {
                 if (!callbackContextAlive())

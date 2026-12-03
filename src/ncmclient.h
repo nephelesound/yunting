@@ -94,6 +94,10 @@ explicit NcmClient(QObject *parent = nullptr, bool loadCookies = true);
     // 不能把 HTTP 错误当成断网。
     void postWeapi(const QString &path, const QJsonObject &payload, bool personal,
                    ResponseCallback callback, bool keepCookies = true);
+    // weapi 的读请求（这些接口只收 POST，例如取播放地址）：和 get 一样，断网、超时与 5xx 自动重试。
+    // 取不到也只回调一次；离线与否按最后一次的结果算
+    void queryWeapi(const QString &path, const QJsonObject &payload, bool personal, GetCallback callback);
+    void queryWeapi(const QString &path, const QJsonObject &payload, bool personal, ResponseCallback callback);
     // 明文 /api/ 表单 POST（听歌打卡 /api/feedback/weblog 用），同样不重试。
     void postForm(const QString &path, const QUrlQuery &form, bool personal, GetCallback callback);
     // 同上，但保留 HTTP 状态/网络失败分类；SDK 用来区分离线与服务端拒绝。
@@ -141,8 +145,11 @@ private:
                   int attempt, bool retrying, GetCallback callback,
                   const QMap<QString, QString> &credentials = {});
     static bool isNetworkError(const QNetworkReply &reply);
+    // attempt < 0：写请求，不重试；否则是读请求的第几次重试
     void postRaw(const QUrl &url, const QByteArray &body, const QString &cookie, ResponseCallback callback,
-                 bool keepCookies = true);
+                 bool keepCookies = true, int attempt = -1);
+    void sendWeapi(const QString &path, const QJsonObject &payload, bool personal,
+                   ResponseCallback callback, bool keepCookies, bool read);
     void persistJar();
     void keepSetCookies(class QNetworkReply *reply, quint64 generation);
     // 同 snapshot.py 的 cookie_header()：只带这三个；空 value 跳过

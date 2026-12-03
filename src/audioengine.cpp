@@ -599,12 +599,12 @@ void AudioEngine::resolveUrl(double songId)
 
     const bool lossless = level == QLatin1String("lossless") || level == QLatin1String("hires");
     QPointer<AudioEngine> self(this);
-    m_client->postWeapi("song/enhance/player/url/v1",
-                        QJsonObject{{"ids", QStringLiteral("[%1]").arg(num(songId))},
-                                    {"level", level},
-                                    {"encodeType", lossless ? QStringLiteral("flac") : QStringLiteral("mp3")}},
-                        true,
-                        [self, songId, cacheKey, level](const QJsonDocument &doc, bool ok) {
+    m_client->queryWeapi("song/enhance/player/url/v1",
+                         QJsonObject{{"ids", QStringLiteral("[%1]").arg(num(songId))},
+                                     {"level", level},
+                                     {"encodeType", lossless ? QStringLiteral("flac") : QStringLiteral("mp3")}},
+                         true,
+                         [self, songId, cacheKey, level](const QJsonDocument &doc, bool ok) {
         if (!self)
             return;
         self->m_urlRequests.remove(cacheKey);

@@ -983,8 +983,8 @@ void Store::requestMv(const QString &key, double mvId)
 
     m_cache.query(key,
         [this, mvId](QueryCache::Done done) {
-            m_client->postWeapi("v1/mv/detail", QJsonObject{{"id", num(mvId)}}, true,
-                                [done](const QJsonDocument &doc, bool ok) {
+            m_client->queryWeapi("v1/mv/detail", QJsonObject{{"id", num(mvId)}}, true,
+                                 [done](const QJsonDocument &doc, bool ok) {
                 const QJsonObject root = body(doc);
                 if (!ok || root.value("code").toInt() != 200) {
                     done({}, false);
@@ -1022,9 +1022,9 @@ void Store::requestMv(const QString &key, double mvId)
     // 地址失败只让 url 为空，详情照常落地
     m_cache.refresh(QStringLiteral("mvUrl:%1").arg(num(mvId)),
         [this, mvId](QueryCache::Done done) {
-            m_client->postWeapi("song/enhance/play/mv/url",
-                                QJsonObject{{"id", num(mvId)}, {"r", 1080}}, true,
-                                [done](const QJsonDocument &doc, bool ok) {
+            m_client->queryWeapi("song/enhance/play/mv/url",
+                                 QJsonObject{{"id", num(mvId)}, {"r", 1080}}, true,
+                                 [done](const QJsonDocument &doc, bool ok) {
                 const QJsonObject root = body(doc);
                 const QJsonObject d = root.value("data").toObject();
                 if (!ok || root.value("code").toInt() != 200

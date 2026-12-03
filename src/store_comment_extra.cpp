@@ -38,14 +38,14 @@ void Store::requestCommentRepliesFor(const QString &threadId, double ownerId,
         return;
     const quint64 token = before > 0 ? m_requests.token(slot)
                                      : m_requests.begin(slot);
-    m_client->postWeapi(QStringLiteral("resource/comment/floor/get"),
-                        QJsonObject{{"parentCommentId", num(commentId)},
-                                    {"threadId", threadId},
-                                    {"time", QString::number(before)},
-                                    {"limit", 20}},
-                        true,
-                        [this, ownerId, ownerKey, slot, failureKey, commentId, before, token]
-                        (const QJsonDocument &doc, bool ok) {
+    m_client->queryWeapi(QStringLiteral("resource/comment/floor/get"),
+                         QJsonObject{{"parentCommentId", num(commentId)},
+                                     {"threadId", threadId},
+                                     {"time", QString::number(before)},
+                                     {"limit", 20}},
+                         true,
+                         [this, ownerId, ownerKey, slot, failureKey, commentId, before, token]
+                         (const QJsonDocument &doc, bool ok) {
         if (!m_requests.current(slot, token))
             return;
         const QJsonObject root = body(doc);
