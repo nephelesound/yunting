@@ -82,7 +82,8 @@
 | `data.userLevel` | `userLevel` | `{ level,nowPlayCount,nextPlayCount,nowLoginCount,nextLoginCount,progress,info }` |
 | `data.userSubcount` | `userSubcount` | `{ artistCount,createdPlaylistCount,subPlaylistCount,mvCount,djRadioCount }` |
 | `data.commentReplies` | `commentReplies:<songId>:<commentId>[:<before>]` | `{ songId,commentId,before,more,items:[评论字段] }` |
-| `data.artist` | `artist:<id>` | 按 id 存：`{ "<artistId>": { id,name,cover,alias,description,followed,musicSize,albumSize,tracks[],albums[] } }`，只留最近 8 个 id |
+| `data.artist` | `artist:<id>` | 按 id 存：`{ "<artistId>": { id,name,cover,alias,description,musicSize,albumSize,tracks[],albums[] } }`，只留最近 8 个 id |
+| `data.artistFollow` | `artistFollow:<id>` | 当前账号的歌手关注状态：`{ "<artistId>": true/false }`，没有对应键表示未知。仅在内存保留最近 8 个 id，退出或切换账号时清空；与用户关注列表独立。 |
 | `data.album` | `album:<id>` | 按 id 存：`{ "<albumId>": { id,name,artist,artistId,cover,description,company,subscribed,publishTime,tracks[] } }`，只留最近 8 个 id |
 | `data.user` | `user:<id>` | 按 id 存：`{ "<uid>": { id,name,avatar,signature,followed,follows,followeds,playlistCount,vipType,vipLevel,level,listenSongs,playlists[] } }`，只留最近 8 个 id；隐私拒绝时该项带 `restricted` / `message` |
 | `data.mv` | `mv:<id>` | 按 id 存：`{ "<mvId>": { id,name,cover,artist,artistId,duration,playCount,subCount,shareCount,commentCount,publishTime,description,subscribed,url,br,size,expires,urlPending } }`，只留最近 8 个 id；每次打开都重新取签名地址 |

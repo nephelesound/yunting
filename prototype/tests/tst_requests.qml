@@ -74,6 +74,10 @@ Item {
     }
 
     Component { id: commentsComponent; CommentsPane { width: 400; height: 400 } }
+    Component {
+        id: artistPageComponent
+        ArtistPage { width: 960; height: 650; artistId: 42 }
+    }
 
     TestCase {
         name: "Requests"
@@ -97,6 +101,54 @@ Item {
 
         function count(key) { return store.requested.filter(k => k === key).length; }
         function countIn(s, key) { return s.requested.filter(k => k === key).length; }
+
+        function test_artistFollowWaitsForAccountStateAndRetries() {
+            const key = "artistFollow:42";
+            store.failRequests = false;
+            store.personal = Object.assign({}, store.personal, { account: { id: 123, name: "测试账号" } });
+            store.data = Object.assign({}, store.data, { artist: { 42: {
+                id: 42, name: "测试歌手", cover: "", description: "", tracks: [], albums: [], followed: false
+            } } });
+            const page = createTemporaryObject(artistPageComponent, root, { loggedIn: true });
+            const button = findChild(page, "artistFollowButton");
+            let toggles = [];
+            page.followToggled.connect((id, followed) => toggles.push([id, followed]));
+            compare(button.text, "查询中…");
+            verify(!button.enabled);
+            tryVerify(() => count(key) === 1);
+
+            Source.markRequestFailed(key, "关注状态加载失败");
+            compare(button.text, "重试查询");
+            mouseClick(button);
+            tryVerify(() => count(key) === 2);
+            compare(button.text, "查询中…");
+            compare(toggles.length, 0);
+
+            store.data = Object.assign({}, store.data, { artistFollow: { 42: true } });
+            compare(button.text, "已关注");
+            mouseClick(button);
+            compare(toggles, [[42, false]]);
+            store.data = Object.assign({}, store.data, { artistFollow: { 42: false } });
+            compare(button.text, "关注");
+            mouseClick(button);
+            compare(toggles, [[42, false], [42, true]]);
+
+            store.sessionExpired = true;
+            compare(button.text, "状态未知");
+            verify(!button.enabled);
+
+            store.data = Object.assign({}, store.data, { artistFollow: {} });
+            store.personal = Object.assign({}, store.personal, { account: { id: 456, name: "另一个账号" } });
+            store.sessionExpired = false;
+            tryVerify(() => count(key) === 3);
+            compare(button.text, "查询中…");
+            verify(!button.enabled);
+
+            page.loggedIn = false;
+            compare(button.text, "关注");
+            verify(button.enabled);
+            compare(count(key), 3);
+        }
 
         // 两个不同歌手的页面同时开着：各自的详情按 id 存，一个页面的数据到达不会让另一个页面再要一次
         function test_twoArtistReadersDoNotReplaceEachOther() {

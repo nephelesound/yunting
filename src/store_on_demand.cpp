@@ -136,6 +136,8 @@ void Store::request(const QString &key)
              s.requestArtistSongs(k, parts.value(1).toDouble(), parts.value(2).toInt()); }},
         {QStringLiteral("artist:"), [](Store &s, const QString &k) {
              s.requestArtist(k, k.section(u':', 1).toDouble()); }},
+        {QStringLiteral("artistFollow:"), [](Store &s, const QString &k) {
+             s.requestArtistFollowState(k.section(u':', 1).toDouble()); }},
         {QStringLiteral("userEvents:"), [](Store &s, const QString &k) {
              const QStringList parts = k.split(u':');
              s.requestUserEvents(k, parts.value(1).toDouble(),
@@ -820,7 +822,6 @@ void Store::requestArtist(const QString &key, double artistId)
                         {"cover", ncmSized(a.value("picUrl"), 400)},
                         {"alias", aliases.isEmpty() ? QString() : aliases.first().toString()},
                         {"description", a.value("briefDesc").toString()},
-                        {"followed", a.value("followed").toBool()},
                         {"musicSize", a.value("musicSize").toDouble()},
                         {"albumSize", a.value("albumSize").toDouble()},
                         {"tracks", sdk::tracksToVariantList(*tracks.value)},
@@ -852,8 +853,11 @@ void Store::requestArtist(const QString &key, double artistId)
             });
         },
         [this, slot, token, artistId](const QVariant &artist) {
-            if (m_requests.current(slot, token))
-                putKeyed("artist", num(artistId), artist);
+            if (!m_requests.current(slot, token))
+                return;
+            auto details = artist.toMap();
+            details.remove(QStringLiteral("followed")); // An anonymous flag may remain in older cache entries.
+            putKeyed("artist", num(artistId), details);
         });
 }
 

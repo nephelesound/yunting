@@ -89,6 +89,7 @@ Store::Store(NcmClient *client, QObject *parent, std::function<QDateTime()> cloc
         {"searchRadios", nullVariant()},
         // 按需详情按 id 存：data.<kind>[<id>]，只留最近 8 个 id；结构与 snapshot.py 保持一致
         {"artist", QVariantMap{}},
+        {"artistFollow", QVariantMap{}},
         {"artistSongs", nullVariant()},
         {"album", QVariantMap{}},
         {"mv", QVariantMap{}},
@@ -391,7 +392,7 @@ void Store::resetPersonal()
     put("comments", nullVariant(), false);
     put("commentPage", nullVariant(), false);
     put("commentReplies", nullVariant(), false);
-    for (const char *key : {"artist", "album", "user", "wiki"}) {
+    for (const char *key : {"artistFollow", "album", "user", "wiki"}) {
         m_keyedOrder.remove(QLatin1String(key));
         put(key, QVariantMap{}, false);
     }

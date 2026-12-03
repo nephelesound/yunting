@@ -28,6 +28,23 @@ class SdkSocialTest : public QObject {
     }
 
 private slots:
+    void parsesOnlyConfirmedArtistFollowState()
+    {
+        const auto parse = [](QJsonObject artist) {
+            return parseArtistFollowState({{"code", 200}, {"artist", artist}}, 42);
+        };
+        const auto followed = parse({{"id", 42}, {"followed", true}});
+        QVERIFY(followed.ok());
+        QCOMPARE(*followed.value, true);
+        const auto unfollowed = parse({{"id", 42}, {"followed", false}});
+        QVERIFY(unfollowed.ok());
+        QCOMPARE(*unfollowed.value, false);
+        QVERIFY(!parse({{"id", 42}}));
+        QVERIFY(!parse({{"id", 42}, {"followed", QJsonValue::Null}}));
+        QVERIFY(!parse({{"id", 42}, {"followed", "false"}}));
+        QVERIFY(!parse({{"id", 41}, {"followed", true}}));
+    }
+
     void parsesEvents()
     {
         const QJsonObject root{{"code", 200}, {"more", true}, {"size", 10},

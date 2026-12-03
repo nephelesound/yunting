@@ -265,6 +265,7 @@ private:
     void requestUserPendant(double uid);
     void requestFriendListening();
     void requestArtist(const QString &key, double artistId);
+    void requestArtistFollowState(double artistId);
     void requestArtistSongs(const QString &key, double artistId, int offset);
     void requestAlbum(const QString &key, double albumId);
     // 歌曲百科：完整 block 页 + 创作者 + 副歌时间；只读、不落盘
