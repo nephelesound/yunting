@@ -825,10 +825,16 @@ Kirigami.ApplicationWindow {
     readonly property int maxHistory: 64
     readonly property var pageNames: ({ home: "推荐", mine: "我的", search: "搜索", charts: "发现", playlists: "全部歌单",
                                         saved: "全部收藏", nowplaying: "正在播放", mv: "MV", user: "用户", inbox: "消息" })
-    // 返回键上的字：离开那一页时记下的标题（见 open）；记下时还没取到名字就用页的类别名，永远不为空
-    readonly property string parentName: root.history.length > 0
-        ? root.history[root.history.length - 1].title || root.pageNames[root.history[root.history.length - 1].page] || "推荐"
-        : "推荐"
+    // 返回键上的字：离开那一页时记下的标题（见 open）；记下时还没取到名字就用页的类别名，永远不为空。
+    // 正在播放例外：它的标题就是正在放的歌，离开后切了歌，回去看到的是新的这首，返回键也跟着它
+    readonly property string parentName: {
+        const prev = root.history[root.history.length - 1];
+        if (!prev)
+            return "推荐";
+        if (prev.page === "nowplaying" && root.currentTrack)
+            return root.currentTrack.name;
+        return prev.title || root.pageNames[prev.page] || "推荐";
+    }
 
     // 深处组件经 Actions 发来的导航请求：歌手页、专辑页（列表页的一种）、任意歌单（含榜单）
     Connections {

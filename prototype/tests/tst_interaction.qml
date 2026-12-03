@@ -356,6 +356,21 @@ Item {
             compare(win.page, "home", "没有来路时返回推荐");
         }
 
+        // 从正在播放进别的页后切了歌：返回键写的是正在放的这首，不是离开时那首（#18）
+        function test_backToNowPlayingNamesTheCurrentSong() {
+            const win = createTemporaryObject(Qt.createComponent("../main.qml"), root, { visible: false });
+            const tracks = [{ id: 1, name: "第一首", artist: "歌手", cover: "", dur: 100 },
+                            { id: 2, name: "第二首", artist: "歌手", cover: "", dur: 100 }];
+            win.play(tracks, 0);
+            win.open("nowplaying");
+            win.open("user", "", { userId: 11 });
+            compare(win.parentName, "第一首");
+            win.play(tracks, 1);
+            compare(win.parentName, "第二首");
+            win.goBack();
+            compare(win.page, "nowplaying");
+        }
+
         // 当前句的填色：逐字歌词按字推进（唱完的字 + 正在唱的字唱了多少），否则按句子时间比例
         function test_lineFillFollowsWords() {
             const line = { t: 1, text: "abcd", words: [{ t: 1, d: 1, text: "ab" }, { t: 2, d: 2, text: "cd" }] };
