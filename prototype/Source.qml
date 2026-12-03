@@ -328,9 +328,6 @@ QtObject {
         source.need("artist:" + id);
         return emptyArtist(id, Boolean(source.failure("artist:" + id)));
     }
-    function artistFollowed(id) {
-        return (source.d.artistFollow || {})[String(id)];
-    }
     function emptyAlbum(id, failed) {
         return { id: id, name: "", artist: "", artistId: 0, cover: "", description: "", company: "",
                  publishTime: 0, tracks: [], failed: failed };

@@ -19,13 +19,8 @@
 #include <functional>
 
 class NcmClient;
-class QJsonObject;
 
 namespace ncm::sdk {
-
-// GET /api/v1/artist/<id> with the current account's cookie.
-inline constexpr auto ArtistDetailPath = "api/v1/artist/";
-Result<bool> parseArtistFollowState(const QJsonObject &root, double artistId);
 
 struct EventUser {
     qint64 id = 0;         // user.userId

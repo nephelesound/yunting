@@ -126,33 +126,6 @@ Result<UserEvent> eventFrom(const QJsonObject &object, const QString &path)
 
 } // namespace
 
-Result<bool> parseArtistFollowState(const QJsonObject &root, double artistId)
-{
-    JsonReader response(root, QStringLiteral("artistDetail"));
-    const auto code = response.integer("code");
-    if (!response.ok())
-        return parseFailure<bool>(ArtistDetailPath, response, response.path());
-    if (code != 200)
-        return Result<bool>::failure(endpointError(ErrorKind::Api, ArtistDetailPath,
-                                                   QStringLiteral("Artist detail request rejected"), {}, int(code)));
-
-    const auto artist = response.object("artist");
-    if (!response.ok())
-        return parseFailure<bool>(ArtistDetailPath, response, response.path());
-    JsonReader reader(artist, QStringLiteral("artistDetail.artist"));
-    const auto id = reader.number("id");
-    const bool followed = reader.boolean("followed");
-    if (!reader.ok())
-        return parseFailure<bool>(ArtistDetailPath, reader, reader.path());
-    if (id != artistId)
-        return Result<bool>::failure(endpointError(ErrorKind::Parse, ArtistDetailPath,
-            QStringLiteral("Unexpected artist ID"), QStringLiteral("artistDetail.artist.id")));
-    if (!reader.has("followed") || artist.value("followed").isNull())
-        return missingFailure<bool>(ArtistDetailPath, QStringLiteral("artistDetail.artist.followed"),
-                                    QStringLiteral("boolean"));
-    return Result<bool>::success(followed);
-}
-
 Result<EventPage> parseUserEvents(const QJsonObject &root)
 {
     JsonReader reader(root, QStringLiteral("social.events"));

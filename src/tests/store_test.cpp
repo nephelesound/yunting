@@ -250,86 +250,6 @@ private slots:
     }
 
     // 两个歌手页同时开着：各自的详情按 id 存，互不覆盖；已经取到的 id 再要不会再发请求
-    void artistFollowUsesAccountAndIgnoresStaleReplies()
-    {
-        FakeApi::Responder privateReply;
-        int publicReads = 0, writes = 0;
-        m_api->handler = [&](const FakeApi::Request &req, const FakeApi::Responder &respond) {
-            if (req.path == "/api/v1/artist/42" && req.headers.contains("MUSIC_U=test")) {
-                privateReply = respond;
-            } else if (req.path == "/api/v1/artist/42") {
-                ++publicReads;
-                respond(200, R"({"code":200,"artist":{"id":42,"name":"Artist","followed":false},"hotSongs":[]})");
-            } else if (req.path == "/api/artist/albums/42") {
-                respond(200, R"({"code":200,"hotAlbums":[]})");
-            } else {
-                if (req.path == "/weapi/artist/unsub")
-                    ++writes;
-                respond(200, R"({"code":200})");
-            }
-        };
-        const auto artist = [&] { return m_store->data().value("artist").toMap().value("42").toMap(); };
-        const auto followed = [&] { return m_store->data().value("artistFollow").toMap().value("42"); };
-        const QByteArray following = R"({"code":200,"artist":{"id":42,"followed":true}})";
-
-        m_store->request("artist:42");
-        m_store->request("artistFollow:42");
-        QTRY_VERIFY(privateReply && artist().value("name").toString() == "Artist");
-        QVERIFY(!artist().contains("followed"));
-        QVERIFY(!followed().isValid());
-        std::exchange(privateReply, {})(200, following);
-        QTRY_COMPARE(followed(), QVariant(true));
-
-        m_store->request("artistFollow:42");
-        QTRY_VERIFY(privateReply);
-        m_store->setArtistSubscribed(42, false);
-        QTRY_COMPARE(followed(), QVariant(false));
-        QCOMPARE(writes, 1);
-
-        QSignalSpy settled(m_store, &Store::settled);
-        std::exchange(privateReply, {})(200, following);
-        QTRY_COMPARE(settled.size(), 1);
-        QCOMPARE(followed(), QVariant(false));
-        m_store->request("artist:42");
-        QCOMPARE(publicReads, 1);
-
-        m_store->logout();
-        QVERIFY(!followed().isValid());
-        QCOMPARE(artist().value("name").toString(), QStringLiteral("Artist"));
-    }
-
-    void artistFollowRejectsUnknownStateAndOldAccount()
-    {
-        FakeApi::Responder privateReply;
-        m_api->handler = [&](const FakeApi::Request &req, const FakeApi::Responder &respond) {
-            if (req.path == "/api/v1/artist/42")
-                privateReply = respond;
-            else
-                respond(200, R"({"code":200})");
-        };
-        const auto followed = [&] { return m_store->data().value("artistFollow").toMap().value("42"); };
-        QSignalSpy failed(m_store, &Store::requestFailed);
-        m_store->request("artistFollow:42");
-        QTRY_VERIFY(privateReply);
-        std::exchange(privateReply, {})(200, R"({"code":200,"artist":{"id":42}})");
-        QTRY_COMPARE(failed.size(), 1);
-        QCOMPARE(failed.first().first().toString(), QStringLiteral("artistFollow:42"));
-        QVERIFY(!followed().isValid());
-
-        m_store->request("artistFollow:42");
-        QTRY_VERIFY(privateReply);
-        m_client->replaceAuthCookies({{"MUSIC_U", "another-account"}});
-        QSignalSpy settled(m_store, &Store::settled);
-        std::exchange(privateReply, {})(200, R"({"code":200,"artist":{"id":42,"followed":true}})");
-        QTRY_COMPARE(settled.size(), 1);
-        QVERIFY(!followed().isValid());
-
-        m_store->request("artistFollow:42");
-        QTRY_VERIFY(privateReply);
-        std::exchange(privateReply, {})(200, R"({"code":200,"artist":{"id":42,"followed":false}})");
-        QTRY_COMPARE(followed(), QVariant(false));
-    }
-
     void artistSlotsCoexistByArtistId()
     {
         QHash<QString, int> requests;
@@ -371,6 +291,33 @@ private slots:
         QTest::qWait(150);
         QCOMPARE(requests.value(QStringLiteral("/api/v1/artist/1")), before);
         QCOMPARE(entry(QStringLiteral("2")).value("name").toString(), QStringLiteral("A2"));
+    }
+
+    // 歌手详情里的 followed 是本账号的：登录时带 cookie 取；退出后清掉，再取就是匿名的
+    void artistFollowedComesFromSignedInDetail()
+    {
+        m_api->handler = [](const FakeApi::Request &req, const FakeApi::Responder &respond) {
+            if (req.path == "/api/v1/artist/42") {
+                const bool signedIn = req.headers.contains("MUSIC_U=test");
+                respond(200, json(QJsonObject{
+                    {"code", 200},
+                    {"artist", QJsonObject{{"id", 42}, {"name", "A"}, {"followed", signedIn}}},
+                    {"hotSongs", QJsonArray{}}}));
+                return;
+            }
+            respond(200, R"({"code":200,"hotAlbums":[]})");
+        };
+        const auto artist = [this] { return m_store->data().value("artist").toMap().value("42").toMap(); };
+
+        m_store->request(QStringLiteral("artist:42"));
+        QVERIFY(waitUntil([&] { return artist().value("name") == QLatin1String("A"); }));
+        QCOMPARE(artist().value("followed"), QVariant(true));
+
+        m_store->logout();
+        QVERIFY(artist().isEmpty());
+        m_store->request(QStringLiteral("artist:42"));
+        QVERIFY(waitUntil([&] { return artist().value("name") == QLatin1String("A"); }));
+        QCOMPARE(artist().value("followed"), QVariant(false));
     }
 
     // 两个专辑页同时开着：各自的详情按 id 存；已经取到的 id 再要不会再发请求

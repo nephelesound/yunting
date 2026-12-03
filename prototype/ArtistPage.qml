@@ -26,26 +26,11 @@ ScreenFrame {
     signal followToggled(real id, bool followed)
 
     readonly property var artist: Source.artist(page.artistId)
-    readonly property string followKey: "artistFollow:" + page.artistId
-    readonly property real followLookupAccount: page.artistId > 0 && page.loggedIn
-        && Source.live !== null && !Source.sessionExpired ? Source.accountId : 0
-    readonly property var followState: Source.live ? Source.artistFollowed(page.artistId)
-        : page.artist.followed === true
-    readonly property bool followKnown: typeof page.followState === "boolean"
-    readonly property bool followed: page.loggedIn && page.followState === true
-    readonly property bool followFailed: !page.followKnown && Boolean(Source.failure(page.followKey))
+    readonly property bool followed: page.artist.followed === true
     // 歌曲列：先是热门 50 首，滚到底按热度接着往后取（与热门不重复）；点播、播放都用这份
     readonly property var songs: Source.artistSongs.owner === page.artistId ? Source.artistSongs.items : page.artist.tracks
     readonly property var paging: Source.artistSongs.owner === page.artistId ? Source.artistSongs : null
     heading: page.artist.name
-
-    function loadFollowState() {
-        if (page.followLookupAccount > 0)
-            Source.need(page.followKey);
-    }
-    onFollowLookupAccountChanged: page.loadFollowState()
-    onFollowKeyChanged: page.loadFollowState()
-    Component.onCompleted: page.loadFollowState()
 
     RowLayout {
         anchors.fill: parent
@@ -109,23 +94,15 @@ ScreenFrame {
                 }
                 Button {
                     objectName: "artistFollowButton"
-                    enabled: page.artistId > 0 && (!page.loggedIn || Source.live === null
-                        || (page.followLookupAccount > 0 && (page.followKnown || page.followFailed)))
+                    // 关注状态随歌手详情一起到；详情没到时状态未知，不能点
+                    enabled: page.artist.name.length > 0
                     implicitHeight: Tokens.height8
                     flat: true
-                    icon.name: page.loggedIn && page.followFailed ? "view-refresh"
-                        : page.followed ? "bookmark-remove" : "bookmark-new"
+                    icon.name: page.followed ? "bookmark-remove" : "bookmark-new"
                     icon.width: Tokens.iconSm
                     icon.height: Tokens.iconSm
-                    text: !page.loggedIn ? "关注" : Source.sessionExpired ? "状态未知"
-                        : page.followKnown ? (page.followed ? "已关注" : "关注")
-                        : page.followFailed ? "重试查询" : "查询中…"
-                    onClicked: {
-                        if (page.loggedIn && page.followFailed)
-                            Source.retryKey(page.followKey);
-                        else
-                            page.followToggled(page.artistId, !page.followed);
-                    }
+                    text: page.followed ? "已关注" : "关注"
+                    onClicked: page.followToggled(page.artistId, !page.followed)
                 }
             }
         }

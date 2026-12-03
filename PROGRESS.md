@@ -39,11 +39,11 @@
 - [x] LayerShellQt overlay 助手：`backend.layerShell`（Wayland，X11/无依赖自动 no-op）
 - [x] 全量歌单 / 红心
 - [x] 搜索详情补封面 / 音质 / MV
-- [x] 曲目导航元数据：artistId / albumId；专辑 subscribed / company
+- [x] 曲目导航元数据：artistId / albumId；歌手 followed、专辑 subscribed / company
 - [x] 搜索 MV：12 条（type=1004）
 - [x] 搜索用户 / 电台：Cloudsearch 按需取（各 20 / 20 条上限）
 - [x] MV 详情 + 播放地址：`mv:<id>`（Web `/weapi`，只读）
-- [x] 歌手数据：`artist:<id>`（热歌 50 + 专辑列表）；`artistFollow:<id>` 单独查询当前账号的关注状态
+- [x] 歌手数据：`artist:<id>`（热歌 50 + 专辑列表）
 - [x] 专辑数据：`album:<id>`（完整曲目）
 - [x] 歌手全部歌曲分页：`artistSongs:<id>:<offset>`（50 首/页）
 - [x] 评论分页：`comments:<songId>:<offset>`（20 条/页）

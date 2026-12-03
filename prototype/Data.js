@@ -8160,8 +8160,6 @@ var hotSearches = [
 
 var artist = {}
 
-var artistFollow = {}
-
 var artistSongs = null
 
 var album = {}

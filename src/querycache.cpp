@@ -78,7 +78,6 @@ qint64 QueryCache::freshFor(const QString &key)
     if (key.startsWith(QLatin1String("album:")))
         return 30 * kDay;
     if (key.startsWith(QLatin1String("artistSongs:"))
-        || key.startsWith(QLatin1String("artist:"))
         || key.startsWith(QLatin1String("mv:")))
         return 7 * kDay;
     if (key.startsWith(QLatin1String("playlist:")))
@@ -92,7 +91,8 @@ qint64 QueryCache::freshFor(const QString &key)
         // 热门评论 <id>；分页 <id>:<offset> 随时间追加，短一些
         return key.count(u':') >= 2 ? 60 * 60 : kDay;
     }
-    // playlist: / user: / search*（不落盘）与其余按需数据：一天
+    // playlist: / user: / search*（不落盘）与其余按需数据：一天。
+    // artist: 带着本账号的 followed，在手机上关注后不能七天都显示旧状态
     return kDay;
 }
 

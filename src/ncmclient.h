@@ -55,7 +55,6 @@ explicit NcmClient(QObject *parent = nullptr, bool loadCookies = true);
 
     // jar 里有没有 MUSIC_U（决定 Store 是否拉个人数据）
     bool hasMusicU() const;
-    quint64 authGeneration() const { return m_authGeneration; }
 
     // cookie 的后备文件路径（钥匙串不可用时落在这里；测试用）
     QString fallbackPath() const;

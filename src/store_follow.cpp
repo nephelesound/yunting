@@ -2,7 +2,6 @@
 #include "store.h"
 
 #include "json_util.h"
-#include "sdk/social.h"
 
 #include <algorithm>
 
@@ -15,10 +14,10 @@ void Store::followWrite(const QString &path, const QJsonObject &payload, const Q
         emit followFailed(action, QStringLiteral("登录后才能操作"));
         return;
     }
-    const quint64 epoch = m_epoch, auth = m_client->authGeneration();
+    const quint64 epoch = m_epoch;
     m_client->postWeapi(path, payload, true,
-                        [this, epoch, auth, action, onSuccess](const NcmClient::Response &response) {
-        if (epoch != m_epoch || auth != m_client->authGeneration())
+                        [this, epoch, action, onSuccess](const NcmClient::Response &response) {
+        if (epoch != m_epoch)
             return;
         const QString failure = requestFailure(response);
         if (failure.isEmpty()) {
@@ -51,50 +50,25 @@ void Store::updateSaved(const char *slot, double id, bool subscribed)
     put(slot, saved, true);
 }
 
-void Store::requestArtistFollowState(double artistId)
-{
-    if (!(artistId > 0) || !m_client->hasMusicU() || m_sessionExpired)
-        return;
-
-    // The public request for the same artist cannot tell us whether this account follows them.
-    const QString id = num(artistId);
-    const QString key = QStringLiteral("artistFollow:") + id;
-    const auto token = m_requests.begin(key);
-    const auto auth = m_client->authGeneration();
-    fetchAlways(QLatin1String(sdk::ArtistDetailPath) + id, {}, true,
-                [this, key, id, artistId, token, auth](const QJsonDocument &doc, bool ok) {
-        if (auth != m_client->authGeneration() || !m_requests.current(key, token))
-            return;
-        const auto state = sdk::parseArtistFollowState(body(doc), artistId);
-        if (ok && state) {
-            putKeyed("artistFollow", id, *state.value);
-        } else {
-            const QString failure = requestFailure(doc, ok);
-            if (!m_sessionExpired)
-                emit requestFailed(key, failure.isEmpty() ? QStringLiteral("关注状态加载失败") : failure);
-        }
-    });
-}
-
 void Store::setArtistSubscribed(double id, bool subscribed)
 {
     // 快速防抖：连续点关注/取消只发最后一次意图，避免连点触发风控。
     const QString action = subscribed ? QStringLiteral("关注歌手") : QStringLiteral("取消关注歌手");
-    const auto auth = m_client->authGeneration();
-    debounceWrite(QStringLiteral("follow:artist:") + num(id), [this, id, subscribed, action, auth] {
-        if (auth != m_client->authGeneration())
-            return;
+    debounceWrite(QStringLiteral("follow:artist:") + num(id), [this, id, subscribed, action] {
         followWrite(subscribed ? QStringLiteral("artist/sub") : QStringLiteral("artist/unsub"),
                 QJsonObject{{"artistId", num(id)},
                             {"artistIds", QStringLiteral("[%1]").arg(num(id))}},
                 action, [this, id, subscribed] {
-            const QString key = num(id);
-            // A read sent before the write can still return the previous state.
-            m_requests.begin(QStringLiteral("artistFollow:") + key);
-            putKeyed("artistFollow", key, subscribed);
-            updateSaved("savedArtists", id, subscribed);
-            emit artistChanged(id, subscribed);
-        });
+        const QString key = num(id);
+        QVariantMap artist = m_data.value("artist").toMap().value(key).toMap();
+        if (!artist.isEmpty()) {
+            artist.insert("followed", subscribed);
+            putKeyed("artist", key, artist);
+        }
+        m_cache.forget(QStringLiteral("artist:") + num(id));
+        updateSaved("savedArtists", id, subscribed);
+        emit artistChanged(id, subscribed);
+    });
     });
 }
 
