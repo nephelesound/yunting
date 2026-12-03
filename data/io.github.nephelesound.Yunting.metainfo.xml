@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.44" date="2026-12-02">
+      <description>
+        <p>Listen Together works across clients again: phones can join rooms created in Yunting, and invitations from phone users are no longer rejected. Word-by-word lyrics fill cleanly without a white fringe and stay readable when the window is inactive, long lines scroll smoothly when they wrap, and songs no longer fail with an offline notice when the network briefly drops.</p>
+        <p xml:lang="zh_CN">一起听恢复跨端可用：手机可以加入云听创建的房间，手机好友的邀请也不再被拒。逐字歌词填色不再有白边，窗口失焦时也看得清；长句折行时歌词平滑滚动；网络短暂中断时不再直接播放失败并显示离线。</p>
+      </description>
+    </release>
     <release version="0.6.43" date="2026-11-29">
       <description>
         <p>Fixes music videos playing without a picture when Plasma's rendering backend is set to Vulkan.</p>

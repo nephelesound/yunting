@@ -2,13 +2,17 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [未发布]
+## [0.6.44] - 2026-12-02
 
 ### 修复
-- 修复双人一起听的跨端版本兼容问题：手机可以扫码加入云听创建的房间，云听点击手机好友的私信邀请时也不再因客户端版本过低被拒绝。
-- 修复双人一起听时拖动进度条，另一端不跟随的问题；兼容官方客户端的上一首指令。
+- 双人一起听的跨端兼容（[#18](https://github.com/nephelesound/yunting/issues/18)）：手机可以扫码加入云听创建的房间，云听点击手机好友的私信邀请时也不再因客户端版本过低被拒绝。感谢 @RunamiYachiyo0721 的修复（[#19](https://github.com/nephelesound/yunting/pull/19)）。
+- 双人一起听时拖动进度条，另一端不跟随的问题；兼容官方客户端的上一首指令。
 - 双人一起听现在用私信邀请好友，好友加入后会同步房主当前的歌曲和进度。
 - 双人一起听由房主自动切歌；来宾播完或本机播放失败时不会抢先切歌或暂停房主。自动切歌不再先同步一次暂停，来宾对同一首歌拖回开头也不会暂停房主。
+- 逐字歌词填色时，唱过的字边缘不再透出一圈白边；窗口不在前台时，填色也不再变成和背景相近的灰色（[#18](https://github.com/nephelesound/yunting/issues/18)）。桌面歌词的「系统强调色」同样不再随窗口失焦变色。
+- 较长的歌词成为当前句、放大后折成多行时，歌词列表平滑滚过去，不再跳一下；上一句缩回后，下一句也能准确停在中线（[#18](https://github.com/nephelesound/yunting/issues/18)）。
+- 从「正在播放」进入其他页面后切了歌，左上角的返回键写的是正在放的这首，不再是离开时那首（[#18](https://github.com/nephelesound/yunting/issues/18)）。
+- 取播放地址、MV、用户主页、楼层回复和私信这些读取请求，遇到断网、超时或服务器出错时会像其他读取一样自动重试几次。以前一次连不上就提示「暂时无法播放这首歌」并显示离线，例如电脑刚从睡眠中醒来、网络还没恢复时；这可能就是 [#18](https://github.com/nephelesound/yunting/issues/18) 里「放久了播放失败并显示离线」的原因。
 
 ## [0.6.43] - 2026-11-29
 
@@ -524,7 +528,6 @@
 - 分享：链接、二维码、Telegram 与邮件，以及带封面与歌词的分享图。
 - 「关于」窗口与「复制诊断信息」，方便反馈问题。
 
-[未发布]: https://github.com/nephelesound/yunting/compare/bd4ca7932eb86bb4273b13f4681eb1c2a7dc2d40...master
 [0.6.5]: https://github.com/nephelesound/yunting/compare/v0.6.4...v0.6.5
 [0.6.4]: https://github.com/nephelesound/yunting/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/nephelesound/yunting/compare/v0.6.2...v0.6.3
