@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.45" date="2026-12-02">
+      <description>
+        <p>Removes following and unfollowing users from user pages: NetEase now requires an anti-spam verification that Yunting cannot provide, so the button only ever failed. User pages still show whether you follow someone, and following artists is unaffected.</p>
+        <p xml:lang="zh_CN">移除用户主页的关注 / 取消关注：网易云要求的风控验证云听做不到，按钮只会失败。主页仍显示是否已关注，关注歌手不受影响。</p>
+      </description>
+    </release>
     <release version="0.6.44" date="2026-12-02">
       <description>
         <p>Listen Together works across clients again: phones can join rooms created in Yunting, and invitations from phone users are no longer rejected. Word-by-word lyrics fill cleanly without a white fringe and stay readable when the window is inactive, long lines scroll smoothly when they wrap, and songs no longer fail with an offline notice when the network briefly drops.</p>
