@@ -145,9 +145,9 @@ private:
                   int attempt, bool retrying, GetCallback callback,
                   const QMap<QString, QString> &credentials = {});
     static bool isNetworkError(const QNetworkReply &reply);
-    // attempt < 0：写请求，不重试；否则是读请求的第几次重试
+    // read：只收 POST 的读请求，按 get 的节奏重试（attempt 是第几次重试）；否则是写请求，只发一次
     void postRaw(const QUrl &url, const QByteArray &body, const QString &cookie, ResponseCallback callback,
-                 bool keepCookies = true, int attempt = -1);
+                 bool keepCookies = true, bool read = false, int attempt = 0);
     void sendWeapi(const QString &path, const QJsonObject &payload, bool personal,
                    ResponseCallback callback, bool keepCookies, bool read);
     void persistJar();

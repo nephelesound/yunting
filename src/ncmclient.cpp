@@ -256,10 +256,10 @@ bool retryable(bool networkError, int status, const QJsonDocument &doc)
 }
 } // namespace
 
-// POST 的共同部分。写请求（attempt < 0）不重试，重复发送会产生副作用（红心、打卡、改歌单）；
-// 只收 POST 的读请求（queryWeapi）与 get 一样重试，attempt 是第几次重试。
+// POST 的共同部分。写请求不重试，重复发送会产生副作用（红心、打卡、改歌单）；
+// 只收 POST 的读请求（read，见 queryWeapi）与 get 一样重试，attempt 是第几次重试。
 void NcmClient::postRaw(const QUrl &url, const QByteArray &body, const QString &cookie,
-                        ResponseCallback callback, bool keepCookies, int attempt)
+                        ResponseCallback callback, bool keepCookies, bool read, int attempt)
 {
     QNetworkRequest req(url);
     req.setRawHeader("Referer", Referer);
@@ -282,7 +282,7 @@ void NcmClient::postRaw(const QUrl &url, const QByteArray &body, const QString &
     const quint64 authGeneration = m_authGeneration;
     QNetworkReply *reply = m_nam->post(req, body);
     connect(reply, &QNetworkReply::finished, this,
-            [this, reply, callback, keepCookies, timer, url, body, cookie, attempt, authGeneration] {
+            [this, reply, callback, keepCookies, timer, url, body, cookie, read, attempt, authGeneration] {
         reply->deleteLater();
         Response response;
         response.networkFailure = isNetworkError(*reply);
@@ -292,12 +292,12 @@ void NcmClient::postRaw(const QUrl &url, const QByteArray &body, const QString &
         response.doc = QJsonDocument::fromJson(raw, &parseError);
         response.parsed = parseError.error == QJsonParseError::NoError;
         response.ok = response.parsed && response.httpStatus > 0 && response.httpStatus < 400;
-        if (attempt >= 0 && attempt < MaxRetries && callbackContextAlive()
+        if (read && attempt < MaxRetries && callbackContextAlive()
             && retryable(response.networkFailure, response.httpStatus, response.doc)) {
             QTimer::singleShot(RetryDelaysMs[attempt], this,
                                [this, url, body, cookie, callback, keepCookies, attempt] {
                 if (callbackContextAlive())
-                    postRaw(url, body, cookie, callback, keepCookies, attempt + 1);
+                    postRaw(url, body, cookie, callback, keepCookies, true, attempt + 1);
             });
             return;
         }
@@ -390,7 +390,7 @@ void NcmClient::sendWeapi(const QString &path, const QJsonObject &payload, bool 
             callback(Response{});
         return;
     }
-    postRaw(url, form, cookie, callback, keepCookies, read ? 0 : -1);
+    postRaw(url, form, cookie, callback, keepCookies, read);
 }
 
 void NcmClient::postForm(const QString &path, const QUrlQuery &form, bool personal,
