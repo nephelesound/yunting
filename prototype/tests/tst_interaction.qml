@@ -512,6 +512,48 @@ Item {
             compare(tooWide, []);
         }
 
+        function test_cloudScrollReusesRowsWithoutKeepingFocus() {
+            const tracks = Array.from({ length: 900 }, (_, i) =>
+                Object.assign({}, root.track, { id: root.track.id + i, name: "云盘曲目 " + (i + 1) }));
+            const page = createTemporaryObject(listPageComponent, root, {
+                listKey: "cloud",
+                list: { heading: "音乐云盘", cover: "", facts: [], description: "", tracks: tracks, uploadable: true },
+                currentId: tracks[tracks.length - 1].id
+            });
+            const view = findChild(page, "trackList");
+            tryCompare(view, "count", tracks.length);
+            tryVerify(() => view.itemAtIndex(0) !== null);
+            const firstRow = view.itemAtIndex(0);
+            firstRow.forceActiveFocus();
+            verify(firstRow.activeFocus);
+            const activated = createTemporaryObject(spyComponent, root, { target: page, signalName: "activated" });
+            mousePress(firstRow, Tokens.trackRow / 2, firstRow.height / 2);
+            verify(firstRow.pressed);
+
+            for (let i = 1; i <= 60; ++i) {
+                view.contentY = i * (Tokens.trackRow + view.spacing);
+                view.forceLayout();
+                if (firstRow && firstRow.index > 0 && firstRow.y >= view.contentY
+                        && firstRow.y + firstRow.height <= view.contentY + view.height)
+                    break;
+            }
+            verify(firstRow && firstRow.index > 0, "滚出视野的行被复用");
+            verify(!firstRow.activeFocus, "焦点不跟着行移到另一首歌");
+            verify(!firstRow.pressed, "按下状态不跟着行移到另一首歌");
+            mouseRelease(firstRow, Tokens.trackRow / 2, firstRow.height / 2);
+            compare(activated.count, 0);
+
+            const last = tracks.length - 1;
+            view.positionViewAtIndex(last, ListView.Contain);
+            tryVerify(() => view.itemAtIndex(last) !== null);
+            const row = view.itemAtIndex(last);
+            compare(row.modelData.id, tracks[last].id);
+            verify(row.current);
+            mouseClick(row, Tokens.trackRow / 2, row.height / 2);
+            compare(activated.count, 1);
+            compare(activated.signalArguments[0][0], last);
+        }
+
         // 列表里找（issue #9）：几个词各自对上歌名 / 别名 / 歌手 / 专辑之一；
         // Esc 先清空不返回；排序按完整顺序提交，进排序就不筛
         function test_filterNarrowsWhatPlays() {
