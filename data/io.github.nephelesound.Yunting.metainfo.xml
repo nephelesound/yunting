@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.46" date="2026-12-02">
+      <description>
+        <p>Artist pages now show whether your account follows the artist; followed artists no longer appear as not followed. The follow button waits until the artist has loaded.</p>
+        <p xml:lang="zh_CN">歌手页显示当前账号的真实关注状态，已关注的歌手不再显示成「关注」；歌手资料加载完之前关注按钮不能点。</p>
+      </description>
+    </release>
     <release version="0.6.45" date="2026-12-02">
       <description>
         <p>Removes following and unfollowing users from user pages: NetEase now requires an anti-spam verification that Yunting cannot provide, so the button only ever failed. User pages still show whether you follow someone, and following artists is unaffected.</p>
