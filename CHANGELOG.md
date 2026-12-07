@@ -2,7 +2,7 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [未发布]
+## [0.6.47] - 2026-12-06
 
 ### 修复
 - 歌单、喜欢的音乐、音乐云盘这类长列表滚动不再卡顿：滚动时复用已有的曲目行，不再反复销毁、新建。云盘里八百多首歌时从头滚到尾的布局耗时从约 4.6 秒降到 0.13 秒。感谢 @ilovesusu 的修复（[#21](https://github.com/nephelesound/yunting/pull/21)）。
