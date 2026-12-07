@@ -402,6 +402,8 @@ ScreenFrame {
                 bottomMargin: Tokens.space6
                 spacing: Tokens.space2
                 clip: true
+                // 长列表滚动时复用已有的曲目行，避免反复创建封面、链接和按钮。
+                reuseItems: true
                 boundsBehavior: Flickable.StopAtBounds
                 // 与歌手页 / 评论区同一种模型：列表更新只增量追加，滚回顶部不会发生。
                 // 筛选不是追加：筛着时直接按行数重建一次，GrowingModel 照旧跟着完整的列
@@ -426,6 +428,7 @@ ScreenFrame {
                 }
 
                 delegate: TrackTile {
+                    id: row
                     modelData: page.shownTracks[index] || ({ id: 0, name: "", artist: "", dur: 0, fee: 0, cover: "" })
                     width: tracks.width - tracks.rightMargin
                     ranked: page.list.ranked || false
@@ -437,6 +440,16 @@ ScreenFrame {
                     menuContext: ({ playlistId: page.list.playlistId || 0 })
                     reordering: page.reordering
                     canMoveDown: index < (page.list.tracks || []).length - 1
+                    ListView.onPooled: {
+                        // 焦点可能在曲目行或行内按钮上，回收时清掉，避免按键操作另一首歌。
+                        const focused = row.Window.activeFocusItem;
+                        for (let item = focused; item; item = item.parent) {
+                            if (item === row) {
+                                focused.focus = false;
+                                break;
+                            }
+                        }
+                    }
                     onActivated: index => page.activated(index)
                     onMoveRequested: (index, delta) => page.moveTrack(index, delta)
                 }
