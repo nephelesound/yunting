@@ -31,6 +31,10 @@ AbstractButton {
     readonly property string alias: tile.modelData.alias || ""
     property bool hangingMarker: true  // 左侧没有留白（紧挨别的元素）时关掉悬挂竖条
     property var menuContext: ({})     // 交给曲目菜单：{ playlistId } 时多一项「从歌单中移除」
+    // 列表复用这一行换成另一首时，底色直接是新一首的状态，不从上一首（例如正在播放）淡过去
+    property bool pooled
+    ListView.onPooled: tile.pooled = true
+    ListView.onReused: tile.pooled = false
 
     signal activated(int index)
     signal removeRequested(int index)
@@ -66,7 +70,10 @@ AbstractButton {
                         : tile.hovered ? Tokens.tintHover : 0)
         border.width: tile.visualFocus ? Tokens.lineStrong : 0
         border.color: Kirigami.Theme.highlightColor
-        Behavior on color { ColorAnimation { duration: Tokens.motionFast } }
+        Behavior on color {
+            enabled: !tile.pooled
+            ColorAnimation { duration: Tokens.motionFast }
+        }
 
         Rectangle {
             visible: tile.current && !tile.ranked && tile.hangingMarker

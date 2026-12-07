@@ -518,7 +518,7 @@ Item {
             const page = createTemporaryObject(listPageComponent, root, {
                 listKey: "cloud",
                 list: { heading: "音乐云盘", cover: "", facts: [], description: "", tracks: tracks, uploadable: true },
-                currentId: tracks[tracks.length - 1].id
+                currentId: tracks[0].id
             });
             const view = findChild(page, "trackList");
             tryCompare(view, "count", tracks.length);
@@ -540,10 +540,12 @@ Item {
             verify(firstRow && firstRow.index > 0, "滚出视野的行被复用");
             verify(!firstRow.activeFocus, "焦点不跟着行移到另一首歌");
             verify(!firstRow.pressed, "按下状态不跟着行移到另一首歌");
+            compare(firstRow.background.color.a, 0, "正在播放的底色不从上一首淡出到复用的行上");
             mouseRelease(firstRow, Tokens.trackRow / 2, firstRow.height / 2);
             compare(activated.count, 0);
 
             const last = tracks.length - 1;
+            page.currentId = tracks[last].id;
             view.positionViewAtIndex(last, ListView.Contain);
             tryVerify(() => view.itemAtIndex(last) !== null);
             const row = view.itemAtIndex(last);
