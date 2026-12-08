@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.48" date="2026-12-08">
+      <description>
+        <p>While playing your liked songs, the play mode button in the player bar gains a Heartbeat mode step, as in the official client: the current song keeps playing and the rest of the queue becomes recommendations that start from it. Click again to return to your liked songs.</p>
+        <p xml:lang="zh_CN">放「我喜欢的音乐」时，播放条的播放模式按钮多了一档「心动模式」，与官方客户端相同：正在放的这首不中断，后面换成从它出发的推荐；再点一下回到红心列表。</p>
+      </description>
+    </release>
     <release version="0.6.47" date="2026-12-06">
       <description>
         <p>Long track lists such as playlists, liked songs and the music cloud scroll smoothly again: rows are reused instead of being destroyed and recreated while scrolling.</p>
