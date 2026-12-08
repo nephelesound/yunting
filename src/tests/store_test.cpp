@@ -1163,13 +1163,6 @@ private:
         return heart.value("seed").toMap().value("id").toDouble() == seed
             && !tracks.isEmpty() && tracks.first().toMap().value("id").toDouble() == seed * 10;
     }
-    QList<double> heartTrackIds() const
-    {
-        QList<double> ids;
-        for (const QVariant &t : m_store->personal().value("heart").toMap().value("tracks").toList())
-            ids.append(t.toMap().value("id").toDouble());
-        return ids;
-    }
     double dailyId() const
     {
         const QVariantList tracks =
@@ -1347,70 +1340,45 @@ private slots:
 
         m_store->setLiked(77, false);
         QVERIFY(waitUntil([&] { return heartIs(7); }));
-
-        // 流的续取：从正在放的这首（70）接着推荐，接在后面、不重复，种子不变
-        m_store->request(QStringLiteral("heart:next:70"));
-        QVERIFY(waitUntil([&] {
-            return m_store->personal().value("heart").toMap().value("tracks").toList().size() == 2;
-        }));
-        const QVariantMap heart = m_store->personal().value("heart").toMap();
-        QCOMPARE(heart.value("seed").toMap().value("id").toDouble(), 7.0);
-        QCOMPARE(heart.value("tracks").toList().at(1).toMap().value("id").toDouble(), 700.0);
-        m_store->request(QStringLiteral("heart:next:70"));
-        QTest::qWait(100);
-        QCOMPARE(m_store->personal().value("heart").toMap().value("tracks").toList().size(), 2);
     }
 
-    // 续取：同一条流同时只续一次；续取在途时换了种子（点了红心），回来的那批属于旧的流，丢掉。
-    // 曾经两种写法互不知道，旧种子的推荐会接到新的流后面
-    void heartRefillIsSerialAndDropsStaleBatches()
+    // 从某一首出发的一批放进 data.heartFrom，首页入口那条流（personal.heart）不动；取不到时报失败
+    void heartFromLeavesTheHomeStreamAlone()
     {
-        QList<FakeApi::Responder> held;
-        int refills = 0;
+        bool fail = false;
         serveHeart([&](double seed, const FakeApi::Responder &answer) {
-            if (seed != 70 && seed != 71)
+            if (seed != 9 || !fail)
                 return false;
-            ++refills;
-            held.append(answer);
+            answer(500, {});
             return true;
         });
+        QStringList failures;
+        connect(m_store, &Store::requestFailed, this, [&](const QString &key, const QString &) { failures.append(key); });
         m_store->refresh();
         QVERIFY(waitUntil([&] { return heartIs(7); }));
 
-        m_store->request(QStringLiteral("heart:next:70"));
-        QVERIFY(waitUntil([&] { return refills == 1; }));
-        m_store->request(QStringLiteral("heart:next:71"));   // 上一次还没回：不再发
-        QTest::qWait(100);
-        QCOMPARE(refills, 1);
+        const auto heartFrom = [&] { return m_store->data().value("heartFrom").toMap(); };
+        m_store->request(QStringLiteral("heart:from:9"));
+        QVERIFY(waitUntil([&] { return heartFrom().value("seed").toDouble() == 9; }));
+        QCOMPARE(heartFrom().value("tracks").toList().first().toMap().value("id").toDouble(), 90.0);
+        QVERIFY(heartIs(7));
 
-        m_store->setLiked(77, true);
-        QVERIFY(waitUntil([&] { return heartIs(77); }));
-        held.takeFirst()(200, {});
-        QTest::qWait(100);
-        QCOMPARE(heartTrackIds(), QList<double>{770});   // 旧流的 700 没接上来
-
-        m_store->request(QStringLiteral("heart:next:71"));   // 上一次已结束，可以再续
-        QVERIFY(waitUntil([&] { return refills == 2; }));
-        held.takeFirst()(200, {});
-        QVERIFY(waitUntil([&] { return heartTrackIds() == QList<double>({770, 710}); }));
+        // 同一首再要一次：上一批不能被当成这一次的回音
+        fail = true;
+        m_store->request(QStringLiteral("heart:from:9"));
+        QVERIFY(waitUntil([&] { return failures == QStringList{QStringLiteral("heart:from:9")}; }));
+        QVERIFY(heartFrom().isEmpty());
     }
 
     // 续取失败（这里是风控拒绝）也要结束这次续取：下一次快放完时照常再要。
-    // 曾经 fetch 失败不回调，「正在续取」永远不清，私人漫游和心动模式从此再也续不上
+    // 曾经 fetch 失败不回调，「正在续取」永远不清，私人漫游从此再也续不上
     void failedRefillDoesNotStopTheStream()
     {
         serveHeart();
         const auto base = m_api->handler;
-        int heartRefills = 0;
         int fmCalls = 0;
         bool rejectNextFm = false;
         m_api->handler = [&, base](const FakeApi::Request &req, const FakeApi::Responder &respond) {
-            const QString songId = QUrlQuery(QString::fromLatin1(req.query)).queryItemValue(QStringLiteral("songId"));
-            if (req.path == "/api/playmode/intelligence/list" && songId != QLatin1String("7")
-                && ++heartRefills == 1) {
-                respond(200, "{\"code\":-460,\"message\":\"拒绝\"}");
-                return;
-            }
             if (req.path == "/api/v1/radio/get") {
                 ++fmCalls;
                 if (std::exchange(rejectNextFm, false)) {
@@ -1439,11 +1407,6 @@ private slots:
         m_store->request(QStringLiteral("fm:next"));   // 仍然要得出去
         QVERIFY(waitUntil([&] { return fmCount() == 2; }));
 
-        m_store->request(QStringLiteral("heart:next:70"));   // 被拒
-        QVERIFY(waitUntil([&] { return heartRefills == 1; }));
-        QTest::qWait(100);
-        m_store->request(QStringLiteral("heart:next:71"));
-        QVERIFY(waitUntil([&] { return heartTrackIds() == QList<double>({70, 710}); }));
     }
 
     // 搜索的「用户」栏是单槽：晚到的旧词结果不能盖掉新词的

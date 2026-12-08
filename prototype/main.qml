@@ -218,8 +218,9 @@ Kirigami.ApplicationWindow {
                 return;
             if (playback.origin === "fm")
                 Source.moreFm();
-            else if (playback.origin === "heart" && playback.current)
-                Source.moreHeart(playback.current.id);
+            else if (playback.origin === "heart" && playback.current
+                     && !(root.heartWanted && root.heartWanted.seed === playback.current.id))
+                root.wantHeart(playback.current.id, false);
         }
     }
     Connections {
@@ -228,9 +229,19 @@ Kirigami.ApplicationWindow {
             if (playback.origin === "fm")
                 playback.append(Source.fmTracks);
         }
-        function onHeartTracksChanged() {
-            if (playback.origin === "heart")
-                playback.append(Source.heartTracks);
+        function onHeartBatchChanged() {
+            const want = root.heartWanted;
+            const batch = Source.heartBatch;
+            if (!want || !batch || batch.seed !== want.seed)
+                return;
+            root.heartWanted = null;
+            const track = playback.current;
+            if (!want.entering) {
+                if (playback.origin === "heart")
+                    playback.append(batch.tracks);
+            } else if (track && track.id === want.seed && playback.origin === "liked") {
+                playback.requeue(batch.tracks.filter(t => t.id !== track.id), "heart");
+            }
         }
     }
     // 智能续播：只在应用里持久化口味；原型/截图不写配置
@@ -332,7 +343,10 @@ Kirigami.ApplicationWindow {
         root.applyVoiceAt();
     }
 
-    function play(tracks, i) { playback.play(tracks, i); }
+    function play(tracks, i, origin) {
+        root.heartWanted = null;   // 换了队列：在路上的心动推荐不属于它
+        playback.play(tracks, i, origin);
+    }
     function requestLogin() { loginDialog.open(); }
     // 操作结果与提示用 notify；做不成的事（失败、不能播放）用 fail，提示条是错误配色。
     // 窗口不在眼前（藏在托盘、在别的窗口后面）时，失败另发一条系统通知，否则没人看得到
@@ -743,6 +757,13 @@ Kirigami.ApplicationWindow {
             if (key.startsWith("lyricsNew:"))
                 return;
             Source.markRequestFailed(key, message);
+            if (root.heartWanted && key === "heart:from:" + root.heartWanted.seed) {
+                const entering = root.heartWanted.entering;
+                root.heartWanted = null;   // 续取失败：下一首时再要
+                if (entering)
+                    root.fail("没能进入心动模式：" + message);
+                return;
+            }
             // 外部链接要打开的那首没取到：这是用户刚点的，要说出来（页面数据失败不弹，见下）
             if (key === "song:" + root.linkedSongId) {
                 root.linkedSongId = 0;
@@ -1277,8 +1298,32 @@ Kirigami.ApplicationWindow {
     function startStream(origin, tracks) {
         if (tracks.length === 0)
             return;
+        root.heartWanted = null;
+        if (origin === "heart")
+            playback.mode = 0;   // 心动模式占了播放模式那一格：按顺序往下推荐
         playback.play(tracks, 0, origin);
         root.open("nowplaying");
+    }
+    // 心动模式从某一首出发要一批推荐：切进心动模式（entering）或快放完时续取。只认最近一次要的，
+    // 新的一次直接顶掉旧的，所以没有回音的请求不会卡住什么
+    property var heartWanted: null   // { seed, entering }
+    function wantHeart(seed, entering) {
+        root.heartWanted = { seed: seed, entering: entering };
+        Source.heartFrom(seed, entering);
+    }
+    // 放红心时切进心动模式（与网易云相同）：模式先回到列表循环，推荐回来时正在放的这首不断、
+    // 后面换成从它出发的推荐；取不到就说出来，停在列表循环。切出来回到红心列表里这首的位置
+    function setHeartMode(on) {
+        const track = playback.current;
+        if (!track)
+            return;
+        playback.mode = 0;
+        if (on) {
+            root.wantHeart(track.id, true);
+        } else {
+            root.heartWanted = null;
+            playback.requeue(Source.pe.liked.tracks, "liked");
+        }
     }
 
     // 键盘与鼠标侧键：每个常用动作都不必离开键盘
@@ -1420,6 +1465,9 @@ Kirigami.ApplicationWindow {
         playing: playback.engine.playing
         elapsed: playback.engine.position
         mode: playback.mode
+        heart: root.loggedIn && playback.origin === "heart"
+        heartAvailable: root.loggedIn && (playback.origin === "liked" || playback.origin === "heart")
+        onHeartRequested: on => root.setHeartMode(on)
         volume: playback.engine.volume
         muted: playback.engine.muted
         onVolumeRequested: v => {
@@ -1441,7 +1489,11 @@ Kirigami.ApplicationWindow {
         onPlayPauseRequested: playback.engine.toggle()
         onNextRequested: playback.next()
         onPreviousRequested: playback.previous()
-        onModeRequested: m => playback.mode = m
+        onModeRequested: m => {
+            if (root.heartWanted && root.heartWanted.entering)
+                root.heartWanted = null;   // 推荐还没回来又点了模式：以后点的为准
+            playback.mode = m;
+        }
         onSeekRequested: seconds => playback.engine.seek(seconds)
         onLikeToggled: Actions.toggleLike(root.currentTrack)
         onNowPlayingToggled: root.toggleNowPlaying()
@@ -1483,10 +1535,11 @@ Kirigami.ApplicationWindow {
             vip: root.vip
             parentText: root.parentName
             currentId: root.currentTrack ? root.currentTrack.id : 0
-            // 播放的就是这一页显示的那份列表（筛选时是筛出来的那些）
-            onActivated: index => root.play(playlistPage.shownTracks, index)
-            onPlayAllRequested: root.play(playlistPage.shownTracks, 0)
-            onShuffleRequested: root.play(playlistPage.shownTracks, Math.floor(Math.random() * playlistPage.shownTracks.length))
+            // 播放的就是这一页显示的那份列表（筛选时是筛出来的那些）；红心列表能在播放条上切进心动模式
+            readonly property string origin: listKey === "liked" || listKey === "playlist:" + Source.pe.liked.id ? "liked" : ""
+            onActivated: index => root.play(playlistPage.shownTracks, index, playlistPage.origin)
+            onPlayAllRequested: root.play(playlistPage.shownTracks, 0, playlistPage.origin)
+            onShuffleRequested: root.play(playlistPage.shownTracks, Math.floor(Math.random() * playlistPage.shownTracks.length), playlistPage.origin)
             onLeaveRequested: root.goBack()
             onLoginRequested: root.requestLogin()
             onRenameRequested: (id, name) => playlistNameDialog.ask(id, name, null)

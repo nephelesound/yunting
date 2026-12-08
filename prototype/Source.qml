@@ -281,10 +281,17 @@ QtObject {
     // 私人漫游：一个流，直接播放；快放完时 moreFm 续取一批（追加到 fmTracks）
     readonly property var fmTracks: source.pe.fm.tracks
     function moreFm() { source.need("fm:next"); }
-    // 心动模式（与网易云相同）也是流，不是一张歌单：点了就放，从红心第一首出发；
-    // 快放完时从正在放的这首续取（追加到 heartTracks），在里面点的红心会把后面的推荐带过去
+    // 心动模式（与网易云相同）也是流，不是一张歌单：首页入口从红心第一首出发（heartTracks）；
+    // 从某一首出发的一批（切进心动模式、续取）放在 heartBatch = { seed, tracks }，单槽，核对 seed 再用
     readonly property var heartTracks: source.pe.heart.tracks
-    function moreHeart(songId) { source.need("heart:next:" + songId); }
+    readonly property var heartBatch: source.d.heartFrom || null
+    function heartFrom(songId, userAction) {
+        const key = "heart:from:" + songId;
+        if (userAction)
+            source.retryKey(key);   // 用户点的：不等冷却
+        else
+            source.need(key);
+    }
 
     // 我的：最近播放、云盘、创建与收藏的歌单（缺字段时给稳定的空形状）
     readonly property var recent: source.p.recent || { total: 0, tracks: [] }

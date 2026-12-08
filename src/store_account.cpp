@@ -368,7 +368,6 @@ void Store::putLiked(const QVariantMap &liked)
         return;
     m_heartSeedId = seedId;
     if (seed.isEmpty()) {
-        m_requests.begin(QStringLiteral("heart"));
         put("heart", QVariant::fromValue(nullptr), true);
     } else {
         fetchHeart(seed, liked.value("id").toDouble());
@@ -386,25 +385,33 @@ void Store::fetchHeart(const QVariantMap &seed, double likedId)
             m_heartSeedId = 0;   // 首批没取到：不记这个种子，下次红心列表写入时再取
             return;
         }
-        m_requests.begin(QStringLiteral("heart"));   // 整批换：在途的续取不再属于这条流
         put("heart", QVariantMap{{"seed", seed}, {"tracks", tracks.mid(0, 30)}}, true);
         // radar / tail 由 fetchAccount 独立发起，不挂在这条链尾
     });
 }
 
-// 心动模式续取：从正在放的这首接着推荐，种子不变
-void Store::requestMoreHeart(double songId)
+// 心动模式从某一首出发的一批：放红心时切进心动模式、心动模式快放完时续取都用它。
+// 放进单槽 data.heartFrom，QML 核对 seed 再用；首页入口那条流（personal.heart）只由 fetchHeart 写
+void Store::requestHeartFrom(const QString &key, double songId)
 {
     const double likedId = m_personal.value("liked").toMap().value("id").toDouble();
-    if (songId <= 0 || likedId <= 0 || !beginRefill("heart"))
+    if (songId <= 0)
         return;
-    const quint64 generation = m_requests.token(QStringLiteral("heart"));
-    fetchHeartBatch(songId, likedId, [this, generation](const QVariantList &batch, bool /*ok*/) {
-        endRefill("heart", generation, batch);
+    if (likedId <= 0) {
+        emit requestFailed(key, QStringLiteral("红心列表还没有加载"));
+        return;
+    }
+    put("heartFrom", QVariant::fromValue(nullptr), false);   // 上一批不能被当成这一次的回音（同一首可能再要一次）
+    fetchHeartBatch(songId, likedId, [this, key, songId](const QVariantList &tracks, bool ok) {
+        if (!ok || tracks.isEmpty()) {
+            emit requestFailed(key, QStringLiteral("暂时取不到心动模式的推荐"));
+            return;
+        }
+        put("heartFrom", QVariantMap{{"seed", songId}, {"tracks", tracks}}, false);
     });
 }
 
-// 私人漫游与心动模式是流：personal.<stream>.tracks 有两种写法——整批换（刷新、换种子，
+// 私人漫游是流：personal.<stream>.tracks 有两种写法——整批换（刷新、换种子，
 // 换时 m_requests.begin(stream) 开新一代）与续取追加。续取只接在发出时的那一代后面，
 // 同一条流同时只续取一次；回包（成功或失败）一定结束这次续取。
 bool Store::beginRefill(const char *stream)
@@ -422,7 +429,7 @@ void Store::endRefill(const char *stream, quint64 generation, const QVariantList
         return;
     QVariantMap current = m_personal.value(QLatin1String(stream)).toMap();
     if (current.isEmpty())
-        return;   // 期间退出登录或红心清空：没有可以接上的流
+        return;   // 期间退出登录：没有可以接上的流
     QVariantList tracks = current.value("tracks").toList();
     QSet<double> seen;
     for (const QVariant &t : std::as_const(tracks))
@@ -441,7 +448,7 @@ void Store::endRefill(const char *stream, quint64 generation, const QVariantList
 void Store::fetchHeartBatch(double songId, double likedId,
                             std::function<void(const QVariantList &, bool)> done)
 {
-    // fetchAlways：失败也要回调（ok = false），续取才能结束、首批失败才能重来
+    // fetchAlways：失败也要回调（ok = false），首批失败才能重来、按需请求才能报失败
     fetchAlways("api/playmode/intelligence/list",
           query({{"songId", num(songId)},
                  {"type", "fromPlayAll"},

@@ -89,6 +89,7 @@
 | `data.wiki` | `wiki:<songId>` | 按 id 存：`{ "<songId>": { songId,loaded,songName,description,memory,chorus,basic[],creators[],mvs[],reviews[],sheets[],entertainments[],awards[] } }`，只留最近 8 个 id |
 | `data.similarSongs` | `similarSongs:<songId>` | `{ songId,tracks:[Track] }`：一首歌的相似歌曲（正在播放页「相似」栏）；槽里只放最近要的那首 |
 | `data.similarPlaylists` | `similarPlaylists:<songId>` | `{ songId,items:[{id,name,cover,count,…}] }`：同上，相似歌单 |
+| `data.heartFrom` | `heart:from:<songId>` | `{ seed,tracks:[Track] }`：心动模式从这首出发的一批（放红心时切进心动模式、心动模式续取）；槽里只放最近回来的那一批，失败发 `requestFailed` |
 | `data.defaultSearch` | `defaultSearch` | `{ showKeyword,realKeyword,searchType,action,alg,imageUrl }`：搜索框空着时显示 `showKeyword`，回车搜 `realKeyword` |
 | `data.song` | `song:<id>` | 按 id 存：`{ "<songId>": Track }`，只留最近 8 个 id；只知道 id 时（打开链接、下载）用它取曲目 |
 | `data.lyrics` | `lyrics:<songId>` | 按歌存：`{ "<songId>": { lines:[{t,text,tr}], pureMusic } }`，只留最近 8 首；`pureMusic` 为 true 表示纯音乐（空歌词是正确结果，界面说「纯音乐，请欣赏」）。几处同时要不同歌的歌词各取各的 |

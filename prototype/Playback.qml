@@ -14,7 +14,7 @@ QtObject {
     property var queue: []
     property int index: -1
     property int mode: 0            // 0 列表循环 · 1 单曲循环 · 2 随机
-    property string origin          // 队列从哪来："fm" = 私人漫游、"heart" = 心动模式（都是流，快放完时续取），其余为空
+    property string origin          // 队列从哪来："fm" = 私人漫游、"heart" = 心动模式（都是流，快放完时续取）、"liked" = 我喜欢的音乐，其余为空
 
     readonly property var current: playback.index >= 0 && playback.index < playback.queue.length ? playback.queue[playback.index] : null
 
@@ -112,6 +112,21 @@ QtObject {
     }
     function clearUpcoming() {
         playback.queue = playback.queue.slice(0, playback.index + 1);
+    }
+
+    // 换一份队列，正在放的这首不断（切进 / 切出心动模式）：新队列里没有这首就排在最前面
+    function requeue(tracks, origin) {
+        const track = playback.current;
+        if (track === null)
+            return;
+        let i = tracks.findIndex(t => t.id === track.id);
+        if (i < 0) {
+            tracks = [track].concat(tracks);
+            i = 0;
+        }
+        playback.origin = origin;
+        playback.queue = tracks;
+        playback.index = i;
     }
 
     // 不改变当前播放的情况下换队列（原型启动时用；也给「恢复上次的队列」用）

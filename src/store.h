@@ -282,7 +282,7 @@ private:
     void requestRecommendedPrograms();
     void requestRadio(double radioId, int offset);
     void requestMoreFm();
-    void requestMoreHeart(double songId);
+    void requestHeartFrom(const QString &key, double songId);
     void requestMv(const QString &key, double mvId);
     void requestUser(const QString &key, double uid);
     // -- 信箱：data.inbox / data.inboxThread；不落盘，退出/换号清空。
@@ -349,7 +349,7 @@ private:
     QHash<QString, QStringList> m_keyedOrder;   // 各按 id 存的槽里 id 的先后：超出上限时先丢最早的
     QHash<double, QVariantMap> m_userPendants;   // 用户页挂件，独立于 QueryCache；失败不覆盖
     QSet<double> m_userPendantInFlight;
-    QSet<QString> m_refilling;       // 正在续取的流（fm / heart），见 beginRefill
+    QSet<QString> m_refilling;       // 正在续取的流（fm），见 beginRefill
     QVariantMap m_similarSeed;
     bool m_similarFired = false;
     double m_heartSeedId = 0;        // 心动模式当前（或在途）的种子：红心第一首

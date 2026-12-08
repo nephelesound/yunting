@@ -2,7 +2,8 @@
 // 线下 80 高（48 封面 + 上下 16），三段：
 //   左＝封面 · 曲名/歌手 · 喜欢（作用于这首歌，所以紧挨曲名）
 //   中＝播放模式 · 上一首 · 播放（40 圆，强调色实底，是这块区域唯一的主动作）· 下一首 · 播放队列，对称
-//      播放模式是一个按钮循环切换 列表循环 → 单曲循环 → 随机（三者互斥，不做成两个各自开关的按钮）
+//      播放模式是一个按钮循环切换 列表循环 → 单曲循环 → 随机（三者互斥，不做成两个各自开关的按钮）；
+//      放「我喜欢的音乐」时多一档心动模式（与网易云相同），切出来回到列表循环
 //   右＝已播/总长 · 歌词 · 音量
 // 左右两端挂在页边线上：封面左缘 = pageMargin，最后一个图标的图形右缘 = 窗宽 − pageMargin。
 pragma ComponentBehavior: Bound
@@ -26,6 +27,8 @@ Item {
     property bool liked
     property bool nowPlayingShown
     property int mode: 0 // 0 列表循环 · 1 单曲循环 · 2 随机
+    property bool heart            // 正在心动模式里（显示它，不显示 mode）
+    property bool heartAvailable   // 放的是红心列表或心动模式：循环里有心动这一档
     property real volume: 0.7
     property bool muted: false
     property string quality: "auto"   // auto · standard · higher · exhigh · lossless · hires
@@ -47,6 +50,7 @@ Item {
     signal nowPlayingToggled()
     signal queueRequested()
     signal modeRequested(int mode)
+    signal heartRequested(bool on)
     signal volumeRequested(real volume)
     signal muteToggled()
     signal qualityRequested(string quality)
@@ -239,9 +243,18 @@ Item {
             spacing: Tokens.space4
 
             IconButton {
-                icon.name: bar.modes[bar.mode].icon
-                text: bar.modes[bar.mode].text
-                onClicked: bar.modeRequested((bar.mode + 1) % bar.modes.length)
+                objectName: "playMode"
+                readonly property var shown: bar.heart ? ({ icon: "love-symbolic", text: "心动模式" }) : bar.modes[bar.mode]
+                icon.name: shown.icon
+                text: shown.text
+                onClicked: {
+                    if (bar.heart)
+                        bar.heartRequested(false);
+                    else if (bar.heartAvailable && bar.mode === bar.modes.length - 1)
+                        bar.heartRequested(true);
+                    else
+                        bar.modeRequested((bar.mode + 1) % bar.modes.length);
+                }
             }
             IconButton { icon.name: "media-skip-backward"; text: "上一首"; onClicked: bar.previousRequested() }
             RoundButton {
