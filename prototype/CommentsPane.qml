@@ -72,6 +72,8 @@ ListView {
     }
 
     clip: true
+    reuseItems: true
+    currentIndex: -1
     // 头像挂件比头像宽出一圈（Tokens.pendantRoom）：左边留出这一圈，放评论区的地方把它往左挪同样多
     readonly property int pendantRoom: Tokens.pendantRoom
     leftMargin: pane.pendantRoom
@@ -105,6 +107,16 @@ ListView {
                   likes: 0, liked: false, replyCount: 0, beReplied: null })
         width: ListView.view.width - pane.pendantRoom - Tokens.space4
         spacing: Tokens.space3
+        ListView.onPooled: {
+            commentRow.resetForReuse();
+            const focused = entry.Window.activeFocusItem;
+            for (let item = focused; item; item = item.parent) {
+                if (item === entry) {
+                    focused.focus = false;
+                    break;
+                }
+            }
+        }
 
         // 分组标题：每组第一条之前，与队列的「正在播放 / 接下来播放」同一种小节标题
         Label {
@@ -118,6 +130,7 @@ ListView {
         }
 
         CommentRow {
+            id: commentRow
             Layout.fillWidth: true
             comment: entry.modelData
             threadOpen: pane.openThread === entry.modelData.id

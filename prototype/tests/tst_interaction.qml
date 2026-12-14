@@ -68,6 +68,7 @@ Item {
     Component { id: trackMenuComponent; TrackMenu {} }
     Component { id: shareTargetsComponent; ShareTargets {} }
     Component { id: commentRowComponent; CommentRow { width: 600 } }
+    Component { id: commentsComponent; CommentsPane { width: 600; height: 500 } }
     Component { id: signalSpyComponent; SignalSpy {} }
     // 假的 layer-shell：记下最后一次设的锚定边与边距；相对拖动由测试直接发 relativeMotion
     QtObject {
@@ -664,6 +665,43 @@ Item {
             compare(progress, 0.5);
             compare(afterCancel, "none");
             manager.destroy();
+        }
+
+        function test_commentScrollReusesRowsWithoutCarryingState() {
+            const items = Array.from({ length: 80 }, (_, i) => ({
+                id: 1000 + i, user: "作者" + i, time: i, replyCount: 2,
+                content: i === 0 ? "很长的一段话，".repeat(45) : "评论" + i
+            }));
+            const saved = Source.latestComments.song;
+            Source.setLatest("song", { owner: 42, items: items, total: items.length, more: false, loading: false });
+            try {
+                const view = createTemporaryObject(commentsComponent, root, { thread: Source.commentThread("song", 42) });
+                tryVerify(() => view.itemAtIndex(0) !== null);
+                const first = view.itemAtIndex(0);
+                const expand = findChild(first, "expandLink");
+                tryVerify(() => expand.visible);
+                waitForRendering(view);
+                mouseClick(expand, 4, expand.height / 2);
+                verify(expand.text.includes("收起"));
+                expand.forceActiveFocus();
+                verify(expand.activeFocus);
+
+                for (let i = 1; i <= 60; ++i) {
+                    view.contentY += 50;
+                    view.forceLayout();
+                    if (first && first.index > 0 && first.y + first.height <= view.contentY + view.height)
+                        break;
+                }
+                verify(first && first.index > 0, "滚出视野的评论行被复用");
+                verify(!expand.visible, "短评论没有上一条长评论的收起链接");
+                verify(!expand.activeFocus, "焦点不跟着行移到另一条评论");
+                waitForRendering(view);
+                const thread = findChild(first, "threadLink");
+                mouseClick(thread, 4, thread.height / 2);
+                compare(view.openThread, items[first.index].id);
+            } finally {
+                Source.setLatest("song", saved);
+            }
         }
 
         // 评论行：「N 条回复」展开楼中楼；楼中楼里回复的正是父评论时不再引一遍；长评论折起后可展开

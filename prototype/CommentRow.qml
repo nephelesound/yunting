@@ -26,6 +26,10 @@ RowLayout {
 
     // 低频动作放进菜单：右键，或悬停时出现的「⋯」
     function openMenu(item, x, y) { commentMenu.popup(item, x, y); }
+    function resetForReuse() {
+        commentMenu.close();
+        row.expanded = false;
+    }
     TapHandler {
         acceptedButtons: Qt.RightButton
         onTapped: eventPoint => row.openMenu(row, eventPoint.position.x, eventPoint.position.y)
