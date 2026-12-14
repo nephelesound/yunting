@@ -276,6 +276,33 @@ private slots:
         QCOMPARE(fetch.calls, 1);      // 失效后不再命中
         QCOMPARE(delivered, 1);        // 只拿到新值
     }
+
+    void binaryRoundTripPreservesTypesAndNulls()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("cache.db");
+        QVariantMap payload{
+            {"id", 123456.0},
+            {"name", QStringLiteral("晴天")},
+            {"ok", true},
+            {"empty", QVariant::fromValue(nullptr)},
+            {"nested", QVariantList{QVariantMap{{"k", QStringLiteral("v")}, {"n", 42.5}}}},
+        };
+        {
+            QueryCache cache(path);
+            cache.remember("complex:1", payload);
+        }
+        QueryCache reopened(path);
+        const QVariant first = reopened.peek("complex:1");
+        const QVariant warm = reopened.peek("complex:1");
+        QCOMPARE(first, warm);
+        const QVariantMap m = first.toMap();
+        QCOMPARE(m.value("id").toDouble(), 123456.0);
+        QCOMPARE(m.value("name").toString(), QStringLiteral("晴天"));
+        QCOMPARE(m.value("ok").toBool(), true);
+        QVERIFY(m.value("empty").isNull());
+        QCOMPARE(m.value("nested").toList().first().toMap().value("n").toDouble(), 42.5);
+    }
 };
 
 QTEST_GUILESS_MAIN(QueryCacheTest)

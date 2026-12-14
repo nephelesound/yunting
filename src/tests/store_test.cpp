@@ -4213,6 +4213,41 @@ private slots:
         QVERIFY(m_store->data().value("dynamicCover").isNull());
     }
 
+    void trackListModelFiltersAndSyncsIncrementally()
+    {
+        QVariantList initial{
+            QVariantMap{{"id", 1.0}, {"name", QStringLiteral("晴天")}, {"alias", QString{}}, {"artist", QStringLiteral("周杰伦")}, {"album", QStringLiteral("叶惠美")}, {"cover", QStringLiteral("http://c/1")}},
+            QVariantMap{{"id", 2.0}, {"name", QStringLiteral("Seven Days")}, {"alias", QStringLiteral("Live")}, {"artist", QStringLiteral("Artist B")}, {"album", QStringLiteral("Album Two")}, {"cover", QStringLiteral("http://c/2")}},
+            QVariantMap{{"id", 3.0}, {"name", QStringLiteral("七里香")}, {"alias", QString{}}, {"artist", QStringLiteral("周杰伦")}, {"album", QStringLiteral("七里香")}, {"cover", QStringLiteral("http://c/3")}},
+        };
+        StoreTrackList model(initial);
+        QCOMPARE(model.count(), 3);
+        QCOMPARE(model.fullCount(), 3);
+        QCOMPARE(model.firstCover(), QStringLiteral("http://c/1"));
+        QCOMPARE(model.rowOfId(2.0), 1);
+
+        model.setFilter(QStringLiteral("周杰伦  七里香"));
+        QCOMPARE(model.count(), 1);
+        QCOMPARE(model.fullCount(), 3);
+        QCOMPARE(model.originalIndex(0), 2);
+        QCOMPARE(model.at(0).value("id").toDouble(), 3.0);
+        QCOMPARE(model.rowOfId(3.0), 0);
+        QCOMPARE(model.rowOfId(1.0), -1);
+        QCOMPARE(model.shownTracks().size(), 1);
+
+        model.setFilter(QString{});
+        QCOMPARE(model.count(), 3);
+
+        QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+        QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
+        QVariantList extended = initial;
+        extended.append(QVariantMap{{"id", 4.0}, {"name", QStringLiteral("夜曲")}, {"artist", QStringLiteral("周杰伦")}});
+        model.syncTracks(extended);
+        QCOMPARE(inserted.count(), 1);
+        QCOMPARE(reset.count(), 0);
+        QCOMPARE(model.count(), 4);
+    }
+
 };
 
 QTEST_GUILESS_MAIN(StoreTest)

@@ -83,7 +83,9 @@ ListView {
     bottomMargin: Tokens.space6
     boundsBehavior: Flickable.StopAtBounds
     // 续取一页只追加新的行，滚动位置不变（直接用数组当 model 会整个重置、滚回顶部）
-    model: GrowingModel {
+    model: rowsFeed.model
+    GrowingModel {
+        id: rowsFeed
         values: pane.rows
         keyOf: c => c.id || pane.key(c)
     }
@@ -152,8 +154,9 @@ ListView {
                 readonly property var thread: Source.replies(pane.thread, entry.modelData.id)
                 spacing: Tokens.space4
 
+                GrowingModel { id: repliesFeed; values: replies.thread.items }
                 Repeater {
-                    model: GrowingModel { values: replies.thread.items }
+                    model: repliesFeed.model
                     delegate: CommentRow {
                         objectName: "replyRow"
                         required property int index

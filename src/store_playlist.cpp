@@ -461,22 +461,30 @@ void Store::reorderPlaylistTracks(double playlistId, const QVariantList &trackId
                               {"trackIds", encoded}},
                   QStringLiteral("调整歌曲顺序"), [this, playlistId, trackIds](const QJsonObject &) {
         const auto reorder = [&trackIds](const QVariantList &source) {
+            QHash<double, QVariant> byId;
+            byId.reserve(source.size());
+            for (const QVariant &v : source) {
+                const double id = v.toMap().value(QStringLiteral("id")).toDouble();
+                if (!byId.contains(id))
+                    byId.insert(id, v);
+            }
             QVariantList ordered;
             ordered.reserve(source.size());
+            QSet<double> appended;
+            appended.reserve(source.size());
             for (const QVariant &wanted : trackIds) {
-                for (const QVariant &v : source) {
-                    if (v.toMap().value("id").toDouble() == wanted.toDouble()) {
-                        ordered.append(v);
-                        break;
-                    }
+                const double id = wanted.toDouble();
+                if (const auto it = byId.constFind(id); it != byId.constEnd() && !appended.contains(id)) {
+                    ordered.append(*it);
+                    appended.insert(id);
                 }
             }
             for (const QVariant &v : source) {
-                bool seen = false;
-                for (const QVariant &x : ordered)
-                    seen = seen || x.toMap().value("id").toDouble() == v.toMap().value("id").toDouble();
-                if (!seen)
+                const double id = v.toMap().value(QStringLiteral("id")).toDouble();
+                if (!appended.contains(id)) {
                     ordered.append(v);
+                    appended.insert(id);
+                }
             }
             return ordered;
         };
@@ -523,20 +531,25 @@ void Store::reorderPlaylists(const QVariantList &ids)
     playlistWrite(QStringLiteral("playlist/order/update"), QJsonObject{{"ids", encoded}},
                   QStringLiteral("调整歌单顺序"), [this, ids](const QJsonObject &) {
         QVariantList mine = m_personal.value("mine").toList();
+        QHash<double, QVariant> byId;
+        byId.reserve(mine.size());
+        for (const QVariant &v : mine)
+            byId.insert(v.toMap().value("id").toDouble(), v);
+
         QVariantList ordered;
+        ordered.reserve(mine.size());
+        QSet<double> placed;
+        placed.reserve(mine.size());
         for (const QVariant &wanted : ids) {
-            for (const QVariant &v : mine) {
-                if (v.toMap().value("id").toDouble() == wanted.toDouble()) {
-                    ordered.append(v);
-                    break;
-                }
+            const double id = wanted.toDouble();
+            const auto it = byId.constFind(id);
+            if (it != byId.constEnd() && !placed.contains(id)) {
+                ordered.append(it.value());
+                placed.insert(id);
             }
         }
         for (const QVariant &v : mine) {
-            bool seen = false;
-            for (const QVariant &x : ordered)
-                seen = seen || x.toMap().value("id").toDouble() == v.toMap().value("id").toDouble();
-            if (!seen)
+            if (!placed.contains(v.toMap().value("id").toDouble()))
                 ordered.append(v);
         }
         put("mine", ordered, true);

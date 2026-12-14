@@ -49,9 +49,11 @@ ScreenFrame {
     // 最近播放的行数：与「磁贴 + 两行字」同高
     readonly property int recentRows: Math.max(1, Math.floor((page.tile + page.textBlock + Tokens.space2) / (Tokens.trackRow + Tokens.space2)))
 
-    readonly property var cloud: Source.cloud
+    readonly property var cloud: Source.cloudHeader()
+    readonly property var recentTracks: Source.recentSlice(page.recentRows)
+    readonly property int recentTotal: Source.recentTotal()
     readonly property var entries: [
-        { key: "liked", title: "我喜欢的音乐", cover: Source.list("liked").cover, symbol: "love-symbolic", caption: Source.pe.liked.count > 0 ? Source.pe.liked.count + " 首" : "还没有红心歌曲" },
+        { key: "liked", title: "我喜欢的音乐", cover: Source.list("liked").cover, symbol: "love-symbolic", caption: Source.likedCount > 0 ? Source.likedCount + " 首" : "还没有红心歌曲" },
         { key: "cloud", title: "音乐云盘", symbol: "folder-cloud-symbolic",
           caption: page.cloud.count === 0 ? "还没有上传的歌"
                  : page.cloud.maxSize > 0 ? page.cloud.count + " 首  已用 " + Source.fileSize(page.cloud.size) + " / " + Source.fileSize(page.cloud.maxSize)
@@ -106,11 +108,11 @@ ScreenFrame {
 
                 GroupHeader {
                     text: "最近播放"
-                    actionText: Source.recent.total > 0 ? "全部 " + Source.recent.total + " 首" : ""
+                    actionText: page.recentTotal > 0 ? "全部 " + page.recentTotal + " 首" : ""
                     onActionTriggered: page.entryOpened("recent")
                 }
                 Repeater {
-                    model: Source.recent.tracks.slice(0, page.recentRows)
+                    model: page.recentTracks
                     delegate: TrackTile {
                         Layout.fillWidth: true
                         Layout.bottomMargin: Tokens.space2
@@ -120,7 +122,7 @@ ScreenFrame {
                     }
                 }
                 Label {
-                    visible: Source.recent.tracks.length === 0
+                    visible: page.recentTracks.length === 0
                     text: "还没有播放记录"
                     font.pixelSize: Tokens.textSm
                     color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted)

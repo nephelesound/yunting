@@ -4,6 +4,7 @@
 // scripts/check_contract.py 把关。
 #include "ncmclient.h"
 #include "querycache.h"
+#include <QAbstractListModel>
 #include <QDate>
 #include <QDateTime>
 #include <QHash>
@@ -12,6 +13,7 @@
 #include <QList>
 #include <QMap>
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -47,12 +49,109 @@ private:
     QHash<QString, quint64> m_tokens;
 };
 
+// 索引列表模型：向 QML ListView 暴露整数行号与增量追加信号，避免为几千首歌分配几千个 ListModel JS 对象。
+class StoreIndexModel : public QAbstractListModel {
+    Q_OBJECT
+public:
+    enum Roles { PositionRole = Qt::UserRole + 1 };
+
+    explicit StoreIndexModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override
+    {
+        return parent.isValid() ? 0 : m_count;
+    }
+
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override
+    {
+        if (!index.isValid() || index.row() < 0 || index.row() >= m_count)
+            return {};
+        if (role == PositionRole || role == Qt::DisplayRole)
+            return index.row();
+        return {};
+    }
+
+    QHash<int, QByteArray> roleNames() const override
+    {
+        return {{PositionRole, "position"}};
+    }
+
+    Q_INVOKABLE void sync(int prefixLen, int newCount)
+    {
+        const int target = std::max(0, newCount);
+        if (prefixLen == m_count && target >= m_count) {
+            if (target > m_count) {
+                beginInsertRows(QModelIndex(), m_count, target - 1);
+                m_count = target;
+                endInsertRows();
+            }
+            return;
+        }
+        beginResetModel();
+        m_count = target;
+        endResetModel();
+    }
+
+private:
+    int m_count = 0;
+};
+
+// 曲目列表模型：直接持有隐式共享的 C++ QVariantList，按需为 ListView 可见行暴露单首曲目，
+// 在 C++ 侧完成关键词筛选与前缀增量追加，避免把几千首 QVariantMap 整包塞进 V4 JS 堆。
+class StoreTrackList : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+    Q_PROPERTY(int fullCount READ fullCount NOTIFY fullCountChanged)
+    Q_PROPERTY(QString firstCover READ firstCover NOTIFY firstCoverChanged)
+    Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
+public:
+    enum Roles { PositionRole = Qt::UserRole + 1 };
+
+    explicit StoreTrackList(QVariantList tracks = {}, QObject *parent = nullptr);
+
+    int count() const;
+    int fullCount() const { return static_cast<int>(m_tracks.size()); }
+    QString firstCover() const;
+    QString filter() const { return m_filter; }
+    void setFilter(const QString &filter);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    Q_INVOKABLE QVariantMap at(int row) const;
+    Q_INVOKABLE int originalIndex(int row) const;
+    Q_INVOKABLE int rowOfId(double songId) const;
+    Q_INVOKABLE QVariantList shownTracks() const;
+    Q_INVOKABLE QVariantList allTracks() const { return m_tracks; }
+
+    void syncTracks(const QVariantList &nextTracks);
+
+signals:
+    void countChanged();
+    void fullCountChanged();
+    void firstCoverChanged();
+    void filterChanged();
+
+private:
+    void rebuildFilterIndices();
+    int rawIndexForRow(int row) const;
+
+    QVariantList m_tracks;
+    QString m_filter;
+    QStringList m_filterWords;
+    QList<int> m_filteredIndices;
+};
+
 class Store : public QObject {
     Q_OBJECT
     // 与 Data.js / Personal.js 同形；没有 MUSIC_U 时 personal 是匿名替身。
     // 骨架字段（toplists / lyrics / daily / account …）在构造时就位，QML 绑定不会踩到缺键。
     Q_PROPERTY(QVariantMap data READ data NOTIFY dataChanged)
     Q_PROPERTY(QVariantMap personal READ personal NOTIFY personalChanged)
+    // 细粒度计数与版本号：避免点红心 / 切歌时把几千首曲目的 QVariantMap 整包重新拷贝到 QML。
+    Q_PROPERTY(int likedVersion READ likedVersion NOTIFY likedVersionChanged)
+    Q_PROPERTY(double likedCount READ likedCount NOTIFY likedCountChanged)
     // 任一请求因网络原因（无连接、超时、DNS）失败后为 false；之后任一请求成功回 true
     Q_PROPERTY(bool online READ online NOTIFY onlineChanged)
     // 持有 MUSIC_U 但账号接口说没有会话（无 profile / 301）；登录成功或 refresh 拿到账号后回 false
@@ -64,6 +163,17 @@ public:
 
     QVariantMap data() const { return m_data; }
     QVariantMap personal() const { return m_personal; }
+    Q_INVOKABLE QVariant dataSlot(const QString &key) const { return m_data.value(key); }
+    Q_INVOKABLE QVariant personalSlot(const QString &key) const { return m_personal.value(key); }
+    Q_INVOKABLE QVariantMap slotHeader(const QString &scope, const QString &slot) const;
+    Q_INVOKABLE QVariantMap keyedHeader(const QString &scope, const QString &slot, const QString &id) const;
+    Q_INVOKABLE QVariantList tracksSlice(const QString &key, int limit) const;
+    Q_INVOKABLE QVariantList tracksForKey(const QString &key) const;
+    Q_INVOKABLE QObject *createTrackList(const QString &key, QObject *parent = nullptr);
+    Q_INVOKABLE bool isLiked(double songId) const;
+    Q_INVOKABLE QObject *createIndexModel(QObject *parent = nullptr);
+    int likedVersion() const { return m_likedVersion; }
+    double likedCount() const { return m_likedCount; }
     bool online() const { return m_online; }
     bool sessionExpired() const { return m_sessionExpired; }
     // 当前账号 userId（匿名/未加载为 0）；一起听用它填 version/自己消息判断。
@@ -125,6 +235,10 @@ public slots:
 signals:
     void dataChanged();
     void personalChanged();
+    void dataSlotChanged(const QString &key);
+    void personalSlotChanged(const QString &key);
+    void likedVersionChanged();
+    void likedCountChanged();
     void onlineChanged();
     void sessionExpiredChanged();
     void settled();
@@ -220,9 +334,8 @@ private:
                          double commentId, bool liked);
     void applyCommentLike(const QString &kind, double ownerId, double commentId, bool liked, int delta);
     std::optional<bool> commentLiked(const QString &kind, double ownerId, double commentId) const;
-    bool isLiked(double songId) const;
-    // 首屏快照落盘：只存首屏字段，搜索/评论/详情等按需数据不写进 screen:data
-    void persistScreenData();
+    void syncLikedIdsCache();
+    void syncLikedCountCache();
     // 网易的预期内隐私拒绝（用户主页/关注粉丝）：页面内说明，不当网络错误。
     static QString privacyMessage(const QJsonObject &body);
     // 个人请求失败的唯一收尾：分类、会话过期置位、每种失败固定一句给用户的话。
@@ -323,6 +436,7 @@ private:
     // 首屏的 stale-while-revalidate：启动时先放上次的值，refresh() 的结果陆续覆盖
     void restoreScreen();
     QString personalKey() const;
+    QString personalSlotKey(const QString &slot) const;
     // 相似歌曲的种子（红心第一首，未登录退回热歌榜第一首）到齐后发一次
     void maybeFetchSimilar();
 
@@ -330,8 +444,9 @@ private:
     void put(const char *key, const QVariant &value, bool personalSide);
     // 按 id 存的详情槽：m_data[slot][id] = value（personalSide 时在 m_personal），只留最近 8 个 id（最久未写的先丢）
     void putKeyed(const char *slot, const QString &id, const QVariant &value, bool personalSide = false);
-    // 个人快照落盘：按需详情（playlistDetails）不进，它们各自在 QueryCache 里有一行
-    void persistPersonal();
+    // 按槽增量落盘：只重写变动的槽，不整包重序列化个人快照
+    void persistScreenSlot(const QString &slot, const QVariant &value);
+    void persistPersonalSlot(const QString &slot, const QVariant &value);
     // 分页槽：第一页（append 为 false）整槽换成这一页；之后的页把 itemsKey 下的条目接在已有的后面
     //（按 id/vid 去重：缓存命中后再刷新会把同一页送来两次），其余字段（more、next、计数）取这一页的
     void putPage(const char *key, QVariantMap page, bool append, bool personalSide, const char *itemsKey = "items");
@@ -371,6 +486,9 @@ private:
         bool inFlight = false;      // 请求已发出；期间的点击只改 desired
     };
     QHash<double, LikeState> m_likes;   // 同一首歌的红心请求在途/防抖中排队最后一次意图
+    QSet<double> m_likedIdSet;
+    int m_likedVersion = 0;
+    double m_likedCount = 0;
     quint64 m_likeGeneration = 0;       // 每次红心改动递增：旧的 like/get 快照要与本地合并
     QSet<double> m_likeTouched;         // 上次快照之后改过的歌
     struct CommentLikeState {
@@ -382,4 +500,8 @@ private:
     QTimer m_writeDebounce;
     QTimer m_dailyTimer;             // 每分钟对墙钟，跨过 6:00 就重取每日推荐
     QHash<QString, std::function<void()>> m_debouncedWrites;
+    QList<QPair<QString, QPointer<StoreTrackList>>> m_trackLists;
+
+    void notifyTrackLists(const QString &slot, bool personalSide);
+    void notifyAllTrackLists();
 };

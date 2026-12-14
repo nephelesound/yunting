@@ -1,15 +1,16 @@
 #include "crypto.h"
 
 #include <QJsonDocument>
-#include <QRandomGenerator>
 #include <QUrl>
 
 #include <openssl/bio.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
+#include <openssl/rand.h>
 #include <openssl/rsa.h>
 
 #include <algorithm>
+#include <array>
 #include <memory>
 
 namespace ncm {
@@ -30,6 +31,17 @@ using BioPtr = std::unique_ptr<BIO, decltype(&BIO_free)>;
 using PkeyPtr = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
 using CtxPtr = std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)>;
 using CipherCtxPtr = std::unique_ptr<EVP_CIPHER_CTX, decltype(&EVP_CIPHER_CTX_free)>;
+
+EVP_PKEY *cachedPublicKey()
+{
+    static const PkeyPtr key = [] {
+        BioPtr bio(BIO_new_mem_buf(PublicKeyPem, -1), &BIO_free);
+        if (!bio)
+            return PkeyPtr(nullptr, &EVP_PKEY_free);
+        return PkeyPtr(PEM_read_bio_PUBKEY(bio.get(), nullptr, nullptr, nullptr), &EVP_PKEY_free);
+    }();
+    return key.get();
+}
 } // namespace
 
 QByteArray aes128CbcEncrypt(const QByteArray &plain, const QByteArray &key, const QByteArray &iv)
@@ -60,13 +72,10 @@ QByteArray aes128CbcEncrypt(const QByteArray &plain, const QByteArray &key, cons
 
 QByteArray rsaNoPadding(const QByteArray &block)
 {
-    BioPtr bio(BIO_new_mem_buf(PublicKeyPem, -1), &BIO_free);
-    if (!bio)
-        return {};
-    PkeyPtr key(PEM_read_bio_PUBKEY(bio.get(), nullptr, nullptr, nullptr), &EVP_PKEY_free);
+    EVP_PKEY *key = cachedPublicKey();
     if (!key)
         return {};
-    CtxPtr ctx(EVP_PKEY_CTX_new(key.get(), nullptr), &EVP_PKEY_CTX_free);
+    CtxPtr ctx(EVP_PKEY_CTX_new(key, nullptr), &EVP_PKEY_CTX_free);
     if (!ctx || EVP_PKEY_encrypt_init(ctx.get()) != 1)
         return {};
     if (EVP_PKEY_CTX_set_rsa_padding(ctx.get(), RSA_NO_PADDING) != 1)
@@ -89,9 +98,11 @@ QByteArray rsaNoPadding(const QByteArray &block)
 QString weapiForm(const QJsonObject &payload)
 {
     // Browser client: 16 random bytes reduced to base62, then reversed for RSA.
+    std::array<unsigned char, 16> rawRand{};
+    RAND_bytes(rawRand.data(), int(rawRand.size()));
     QByteArray secret(16, Qt::Uninitialized);
     for (int i = 0; i < secret.size(); ++i)
-        secret[i] = Base62[QRandomGenerator::system()->bounded(62)];
+        secret[i] = Base62[rawRand[size_t(i)] % 62];
 
     const QByteArray json = QJsonDocument(payload).toJson(QJsonDocument::Compact);
     const QByteArray first = aes128CbcEncrypt(json, PresetKey, Iv).toBase64();
@@ -99,17 +110,19 @@ QString weapiForm(const QJsonObject &payload)
     if (second.isEmpty())
         return {};
 
-    QByteArray reversed = secret;
-    std::reverse(reversed.begin(), reversed.end());
-    QByteArray padded(128 - reversed.size(), '\0');
-    padded += reversed;
+    QByteArray padded(128, '\0');
+    for (int i = 0; i < 16; ++i)
+        padded[112 + i] = secret[15 - i];
     const QByteArray encSecKey = rsaNoPadding(padded).toHex();
     if (encSecKey.isEmpty())
         return {};
 
     // QUrlQuery leaves '+' and '/' unescaped in a form body; '+' would arrive as a space.
-    return QStringLiteral("params=") + QString::fromLatin1(QUrl::toPercentEncoding(QString::fromLatin1(second)))
-        + QStringLiteral("&encSecKey=") + QString::fromLatin1(QUrl::toPercentEncoding(QString::fromLatin1(encSecKey)));
+    const QByteArray encodedParams = QUrl::toPercentEncoding(QString::fromLatin1(second));
+    QByteArray result;
+    result.reserve(7 + encodedParams.size() + 11 + encSecKey.size());
+    result.append("params=").append(encodedParams).append("&encSecKey=").append(encSecKey);
+    return QString::fromLatin1(result);
 }
 
 } // namespace ncm

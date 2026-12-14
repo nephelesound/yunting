@@ -194,19 +194,25 @@ void DownloadManager::setDirectory(const QUrl &folder)
     emit directoryChanged();
 }
 
+void DownloadManager::rebuildIndex()
+{
+    m_indexById.clear();
+    m_indexById.reserve(m_downloads.size());
+    for (qsizetype i = 0; i < m_downloads.size(); ++i) {
+        const qint64 id = variantId(m_downloads.at(i).toMap().value(QStringLiteral("id")));
+        if (id > 0 && !m_indexById.contains(id))
+            m_indexById.insert(id, static_cast<int>(i));
+    }
+}
+
 int DownloadManager::indexOf(double songId) const
 {
-    for (qsizetype i = 0; i < m_downloads.size(); ++i) {
-        if (variantId(m_downloads.at(i).toMap().value(QStringLiteral("id"))) == qint64(songId))
-            return static_cast<int>(i);
-    }
-    return -1;
+    return m_indexById.value(qint64(songId), -1);
 }
 
 bool DownloadManager::isDownloaded(double songId) const
 {
-    const QString path = localPath(songId);
-    return !path.isEmpty() && QFileInfo::exists(path);
+    return !localPath(songId).isEmpty();
 }
 
 QString DownloadManager::localPath(double songId) const
@@ -238,6 +244,7 @@ void DownloadManager::load()
         }
     }
     m_downloads = items;
+    rebuildIndex();
 }
 
 void DownloadManager::save()
@@ -254,6 +261,7 @@ void DownloadManager::setDownloads(QVariantList downloads)
     if (downloads == m_downloads)
         return;
     m_downloads = std::move(downloads);
+    rebuildIndex();
     save();
     emit downloadsChanged();
 }

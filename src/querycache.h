@@ -32,7 +32,8 @@ public:
     // 3 -> 4：歌词缓存改为 { lines, pureMusic }；旧行是裸的句子表，没有纯音乐标记。
     // 4 -> 5：没有时间轴的歌词不再解析成空表；另外清掉升级时仍在运行的旧版本退出时写回的旧格式行。
     // 5 -> 6：歌手详情从匿名结果（followed 恒为 false）改为登录态本人结果。
-    static constexpr int diskFormat = 6;
+    // 6 -> 7：缓存值改用紧凑二进制编码（替代 JSON 包装）。
+    static constexpr int diskFormat = 7;
 
     explicit QueryCache(const QString &diskPath, QObject *parent = nullptr);
     ~QueryCache() override;
@@ -58,11 +59,12 @@ private:
         QVariant value;
         qint64 fetchedAt = 0;   // UTC 秒
         qint64 lastUsed = 0;
+        qint64 diskBytes = -1;
     };
     static qint64 freshFor(const QString &key);   // 秒；<0 = 永不过期
     static bool persistent(const QString &key);
     static bool isFresh(const QString &key, const Entry &entry);
-    // 内存优先，未命中时只从库里读这一行；不动内存（peek 是只读的）
+    // 内存优先，未命中时只从库里读这一行并缓存进内存
     std::optional<Entry> read(const QString &key) const;
     // 记一次使用：更新内存里的 lastUsed；落盘的行按分钟粒度记一次，避免每次命中都重写值
     void touch(const QString &key, Entry entry);
@@ -76,7 +78,7 @@ private:
 
     QString m_diskPath;
     QString m_connection;   // 空 = 库打不开，只做内存缓存
-    QHash<QString, Entry> m_entries;
+    mutable QHash<QString, Entry> m_entries;
     QHash<QString, QList<Deliver>> m_waiting;   // 在途 key → 等结果的人
     QSet<QString> m_dirty;     // 值变了、待写回的行
     QSet<QString> m_touched;   // 只有 lastUsed 变了、待写回的行

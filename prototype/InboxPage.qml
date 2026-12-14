@@ -154,7 +154,9 @@ ScreenFrame {
             clip: true
             reuseItems: true
             boundsBehavior: Flickable.StopAtBounds
-            model: GrowingModel {
+            model: conversationsFeed.model
+            GrowingModel {
+                id: conversationsFeed
                 values: page.conversations.items
                 keyOf: c => c.key   // Store 给每一行的 key（与它续页去重用的同一个）
             }
@@ -233,7 +235,9 @@ ScreenFrame {
                 boundsBehavior: Flickable.StopAtBounds
                 // 接口给的是新到旧：从下往上排，最新的贴着底部；往上滚到头接着取更早的
                 verticalLayoutDirection: ListView.BottomToTop
-                model: GrowingModel {
+                model: threadFeed.model
+                GrowingModel {
+                    id: threadFeed
                     values: page.thread.items
                     keyOf: m => m.key   // Store 给每条消息的 key（没有 id 的消息用发送人、时间与批次）
                 }
@@ -476,7 +480,9 @@ ScreenFrame {
         clip: true
         reuseItems: true
         boundsBehavior: Flickable.StopAtBounds
-        model: GrowingModel {
+        model: noticesFeed.model
+        GrowingModel {
+            id: noticesFeed
             values: page.notices ? page.notices.items : []
             keyOf: n => String(n.id)
         }

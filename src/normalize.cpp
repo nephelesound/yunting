@@ -8,6 +8,7 @@
 #include <QDateTime>
 #include <QRegularExpression>
 #include <QMap>
+#include <QStringTokenizer>
 #include <cmath>
 
 using namespace ncm;
@@ -188,14 +189,41 @@ QMap<double, QString> lrcStamps(const QString &text)
     static const QRegularExpression stamp(QStringLiteral("^\\[(\\d+):(\\d+)(?:[.:](\\d+))?\\]"));
     static const QRegularExpression wordTiming(QStringLiteral("<\\d+:\\d+(?:[.:]\\d+)?>"));
     QMap<double, QString> out;
-    for (const QString &raw : text.split(u'\n')) {
-        QString line = raw.trimmed();
+    for (const QStringView raw : QStringTokenizer(QStringView(text), u'\n')) {
+        QString line = raw.trimmed().toString();
         QList<double> times;
-        for (QRegularExpressionMatch m = stamp.match(line); m.hasMatch(); m = stamp.match(line)) {
-            const QString fraction = m.captured(3);
-            times.append(m.captured(1).toDouble() * 60 + m.captured(2).toDouble()
-                         + (fraction.isEmpty() ? 0 : (QStringLiteral("0.") + fraction).toDouble()));
-            line.remove(0, m.capturedLength());
+        qsizetype pos = 0;
+        for (QRegularExpressionMatch m = stamp.match(line); m.hasMatch(); m = stamp.match(line, pos)) {
+            const QStringView fraction = m.capturedView(3);
+            double frac = 0;
+            if (!fraction.isEmpty()) {
+                double div = 1.0;
+                for (qsizetype k = 0; k < fraction.size(); ++k)
+                    div *= 10.0;
+                frac = fraction.toDouble() / div;
+            }
+            times.append(m.capturedView(1).toDouble() * 60 + m.capturedView(2).toDouble() + frac);
+            pos = m.capturedEnd();
+            break;
+        }
+        // Handle chained timestamps like [01:22.68][00:36.19]...
+        if (pos > 0) {
+            while (pos < line.size() && line.at(pos) == u'[') {
+                const QRegularExpressionMatch m = stamp.matchView(QStringView(line).mid(pos));
+                if (!m.hasMatch())
+                    break;
+                const QStringView fraction = m.capturedView(3);
+                double frac = 0;
+                if (!fraction.isEmpty()) {
+                    double div = 1.0;
+                    for (qsizetype k = 0; k < fraction.size(); ++k)
+                        div *= 10.0;
+                    frac = fraction.toDouble() / div;
+                }
+                times.append(m.capturedView(1).toDouble() * 60 + m.capturedView(2).toDouble() + frac);
+                pos += m.capturedLength();
+            }
+            line.remove(0, pos);
         }
         const QString body = line.remove(wordTiming).trimmed();
         if (body.isEmpty())

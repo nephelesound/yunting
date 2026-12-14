@@ -132,14 +132,15 @@ ScreenFrame {
                 reuseItems: true
                 boundsBehavior: Flickable.StopAtBounds
                 // 续取只追加新的行，滚动位置不变（见 GrowingModel）
-                model: GrowingModel { values: page.songs }
+                model: songsFeed.model
+                GrowingModel { id: songsFeed; values: page.songs }
                 currentIndex: -1
                 ScrollBar.vertical: AppScrollBar {}
                 WheelScroll { flickable: tracks }
                 LocateCurrent {
                     parent: tracks
                     view: tracks
-                    index: page.songs.findIndex(t => t.id === page.currentId)
+                    index: page.currentId > 0 ? page.songs.findIndex(t => t.id === page.currentId) : -1
                 }
                 onAtYEndChanged: if (atYEnd && page.artist.tracks.length > 0) Source.moreArtistSongs(page.artistId, page.artist.tracks)
 

@@ -70,10 +70,11 @@ void CookieVault::pump()
     if (m_mode == Mode::Undecided) {
         if (m_probeInFlight)
             return;
-        // 首个操作兼作钥匙串可用性探测（读一次）；等 finished 里按结论重放
+        // 首个操作是读时，这一次读兼作钥匙串可用性探测与读取（省掉启动时的第二次往返）。
+        const bool serveFirstRead = !m_pending.isEmpty() && !m_pending.first().write && !m_pending.first().migration;
         m_probeInFlight = true;
         auto *probe = keychainJob<QKeychain::ReadPasswordJob>(m_service, m_key);
-        connect(probe, &QKeychain::ReadPasswordJob::finished, this, [this, probe] {
+        connect(probe, &QKeychain::ReadPasswordJob::finished, this, [this, probe, serveFirstRead] {
             m_probeInFlight = false;
             // EntryNotFound 是好答案：钥匙串在、还没有条目。其余错误（无会话总线、
             // 后端出错、用户拒绝）都算钥匙串不可用
@@ -83,6 +84,15 @@ void CookieVault::pump()
             if (!keychainOk)
                 logFallback(probe->errorString().toUtf8().constData());
             m_busy = false;
+            if (keychainOk && serveFirstRead && !m_pending.isEmpty()
+                && !m_pending.first().write && !m_pending.first().migration) {
+                m_pending.removeFirst();
+                const QByteArray data = probe->error() == QKeychain::NoError
+                    ? probe->binaryData() : QByteArray();
+                pump();
+                emit loaded(data);
+                return;
+            }
             pump();
         });
         probe->start();

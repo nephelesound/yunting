@@ -1322,7 +1322,7 @@ Kirigami.ApplicationWindow {
             root.wantHeart(track.id, true);
         } else {
             root.heartWanted = null;
-            playback.requeue(Source.pe.liked.tracks, "liked");
+            playback.requeue(Source.tracksFor("liked"), "liked");
         }
     }
 
@@ -1536,10 +1536,13 @@ Kirigami.ApplicationWindow {
             parentText: root.parentName
             currentId: root.currentTrack ? root.currentTrack.id : 0
             // 播放的就是这一页显示的那份列表（筛选时是筛出来的那些）；红心列表能在播放条上切进心动模式
-            readonly property string origin: listKey === "liked" || listKey === "playlist:" + Source.pe.liked.id ? "liked" : ""
-            onActivated: index => root.play(playlistPage.shownTracks, index, playlistPage.origin)
-            onPlayAllRequested: root.play(playlistPage.shownTracks, 0, playlistPage.origin)
-            onShuffleRequested: root.play(playlistPage.shownTracks, Math.floor(Math.random() * playlistPage.shownTracks.length), playlistPage.origin)
+            readonly property string origin: listKey === "liked" || listKey === "playlist:" + ((Source._nativeStore ? (Source._slotMeta("p", "liked") || {}).id : Source.pe.liked.id) || 0) ? "liked" : ""
+            onActivated: index => root.play(playlistPage.activeTracks(), index, playlistPage.origin)
+            onPlayAllRequested: root.play(playlistPage.activeTracks(), 0, playlistPage.origin)
+            onShuffleRequested: {
+                const ts = playlistPage.activeTracks();
+                root.play(ts, Math.floor(Math.random() * ts.length), playlistPage.origin);
+            }
             onLeaveRequested: root.goBack()
             onLoginRequested: root.requestLogin()
             onRenameRequested: (id, name) => playlistNameDialog.ask(id, name, null)
@@ -1657,7 +1660,7 @@ Kirigami.ApplicationWindow {
             onLoginRequested: root.requestLogin()
             onEntryOpened: key => root.open("list", key)
             onPlaylistOpened: index => root.open("list", "playlist:" + Source.myPlaylists[index].id)
-            onRecentActivated: index => root.play(Source.recent.tracks, index)
+            onRecentActivated: index => root.play(Source.tracksFor("recent"), index)
             onAllPlaylistsRequested: root.open("playlists")
             onAllSavedRequested: kind => root.open("saved", kind)
         }

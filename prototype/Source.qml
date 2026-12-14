@@ -15,15 +15,163 @@ QtObject {
     property var live: null         // C++ Store（鸭子类型）
     property var snapshot: null     // { data, personal }
 
-    // 函数而不是中间属性：单例里绑定的求值顺序没有保证，d / p 求值时中间属性可能还没算出来
-    function raw() {
-        return source.live || source.snapshot || {
-            data: { toplists: [], tracks: [], playlist: { name: "", count: 0, plays: 0, cover: "", description: "" } },
-            personal: { playlists: [] },
-        };
+    readonly property var _snapData: (source.snapshot && source.snapshot.data)
+        || ({ toplists: [], tracks: [], playlist: { name: "", count: 0, plays: 0, cover: "", description: "" } })
+    readonly property var _snapPersonal: (source.snapshot && source.snapshot.personal)
+        || ({ playlists: [] })
+
+    readonly property var _dataKeys: [
+        "toplists", "playlist", "tracks", "lyrics", "search", "hotSearches",
+        "comments", "playlistComments", "playlistCommentPage", "commentPage",
+        "searchUsers", "searchRadios", "artist", "artistSongs", "album", "mv",
+        "user", "wiki", "song", "inbox", "inboxThread", "listenTotal",
+        "listenRealtime", "listenRank", "notifications", "userFollows",
+        "userFolloweds", "userLevel", "userSubcount", "userEvents", "notices",
+        "commentNotices", "forwards", "dynamicCover", "commentReplies",
+        "playlistCommentReplies", "similarSongs", "similarPlaylists",
+        "defaultSearch", "friendsListening", "lyricsNew", "searchSuggest",
+        "newSongs", "newAlbums", "highqualityTags", "playlistCatalogue",
+        "highquality", "recommendedMvs", "recommendedPrograms", "radio", "heartFrom"
+    ]
+    readonly property var _personalKeys: [
+        "account", "daily", "dailyHistory", "heart", "radar", "liked",
+        "likedIds", "mine", "recent", "cloud", "subscribed", "playlists",
+        "fm", "similar", "playlistDetails", "savedArtists", "savedAlbums", "savedMvs"
+    ]
+
+    readonly property Component slotNotifierComponent: Component {
+        QtObject { property int rev: 0 }
     }
-    readonly property var d: source.raw().data
-    readonly property var p: source.raw().personal
+    readonly property bool _nativeStore: Boolean(source.live && typeof source.live.createTrackList === "function")
+    property var _dNotifiers: ({})
+    property var _pNotifiers: ({})
+    property var _dCache: ({})
+    property var _pCache: ({})
+    property var _dMetaCache: ({})
+    property var _pMetaCache: ({})
+    function _fetchRawSlot(scope, key) {
+        if (source._nativeStore)
+            return scope === "d" ? source.live.dataSlot(key) : source.live.personalSlot(key);
+        if (source.live)
+            return ((scope === "d" ? source.live.data : source.live.personal) || {})[key];
+        return (scope === "d" ? source._snapData : source._snapPersonal)[key];
+    }
+    function _touchSlot(scope, key) {
+        const notifiers = scope === "d" ? source._dNotifiers : source._pNotifiers;
+        let notifier = notifiers[key];
+        if (!notifier) {
+            notifier = source.slotNotifierComponent.createObject(source);
+            notifiers[key] = notifier;
+        }
+        void notifier.rev;
+        return notifier;
+    }
+    function _slotValue(scope, key) {
+        source._touchSlot(scope, key);
+        const cache = scope === "d" ? source._dCache : source._pCache;
+        if (!(key in cache))
+            cache[key] = source._fetchRawSlot(scope, key);
+        return cache[key];
+    }
+    function _slotMeta(scope, key) {
+        if (!source._nativeStore)
+            return null;
+        source._touchSlot(scope, key);
+        const metaCache = scope === "d" ? source._dMetaCache : source._pMetaCache;
+        if (!(key in metaCache))
+            metaCache[key] = source.live.slotHeader(scope, key);
+        return metaCache[key];
+    }
+    function _keyedMeta(scope, slot, id) {
+        if (!source._nativeStore)
+            return null;
+        source._touchSlot(scope, slot);
+        const metaCache = scope === "d" ? source._dMetaCache : source._pMetaCache;
+        const ck = slot + ":" + id;
+        if (!(ck in metaCache))
+            metaCache[ck] = source.live.keyedHeader(scope, slot, String(id));
+        return metaCache[ck];
+    }
+    function _refreshSlot(scope, key) {
+        const notifiers = scope === "d" ? source._dNotifiers : source._pNotifiers;
+        const notifier = notifiers[key];
+        if (!notifier)
+            return;
+        const cache = scope === "d" ? source._dCache : source._pCache;
+        const metaCache = scope === "d" ? source._dMetaCache : source._pMetaCache;
+        delete metaCache[key];
+        for (const mk in metaCache) {
+            if (mk.startsWith(key + ":"))
+                delete metaCache[mk];
+        }
+        if (key in cache)
+            cache[key] = source._fetchRawSlot(scope, key);
+        notifier.rev += 1;
+    }
+    function _refreshScope(scope) {
+        const notifiers = scope === "d" ? source._dNotifiers : source._pNotifiers;
+        for (const k in notifiers)
+            source._refreshSlot(scope, k);
+    }
+    function _refreshAllSlots() {
+        source._refreshScope("d");
+        source._refreshScope("p");
+    }
+    function createIndexModel(parent) {
+        return source._nativeStore ? source.live.createIndexModel(parent) : null;
+    }
+    function createTrackList(key, parent) {
+        return source._nativeStore ? source.live.createTrackList(key, parent) : null;
+    }
+    function tracksFor(key) {
+        if (source._nativeStore)
+            return source.live.tracksForKey(key);
+        return key === "liked" ? source.pe.liked.tracks : (key === "recent" ? source.recent.tracks : source.list(key).tracks);
+    }
+    function recentSlice(limit) {
+        if (source._nativeStore) {
+            source._touchSlot("p", "recent");
+            return source.live.tracksSlice("recent", limit);
+        }
+        return source.recent.tracks.slice(0, limit);
+    }
+    function recentTotal() {
+        if (source._nativeStore)
+            return (source._slotMeta("p", "recent") || { total: 0 }).total || 0;
+        return source.recent.total;
+    }
+    function cloudHeader() {
+        return source._nativeStore ? (source._slotMeta("p", "cloud") || { count: 0, size: 0, maxSize: 0, trackCount: 0, firstCover: "" }) : source.cloud;
+    }
+    onLiveChanged: source._refreshAllSlots()
+    on_SnapDataChanged: if (!source.live) source._refreshScope("d")
+    on_SnapPersonalChanged: if (!source.live) source._refreshScope("p")
+
+    readonly property Connections _storeSlots: Connections {
+        target: source._nativeStore ? source.live : null
+        ignoreUnknownSignals: true
+        function onDataSlotChanged(key) { source._refreshSlot("d", key); }
+        function onPersonalSlotChanged(key) { source._refreshSlot("p", key); }
+    }
+    readonly property Connections _mockSlots: Connections {
+        target: !source._nativeStore && source.live && source.live.dataChanged !== undefined ? source.live : null
+        ignoreUnknownSignals: true
+        function onDataChanged() { source._refreshScope("d"); }
+        function onPersonalChanged() { source._refreshScope("p"); }
+    }
+
+    function _makeProxy(scope, keys) {
+        const obj = {};
+        for (const k of keys) {
+            Object.defineProperty(obj, k, {
+                enumerable: true,
+                get: () => source._slotValue(scope, k),
+            });
+        }
+        return obj;
+    }
+    readonly property var d: source._makeProxy("d", source._dataKeys)
+    readonly property var p: source._makeProxy("p", source._personalKeys)
 
     // 按需加载：只有 live 来源需要（快照与压力数据是一次给全的）。key 见 DESIGN.md。
     // 读数据的函数在绑定里调用它，所以失败过的 key 在冷却期内不自动再要：失败会写 requestFailures，
@@ -101,21 +249,31 @@ QtObject {
 
     // 个人字段在未登录时是 null，登录后也是逐个到达（账号先到，每日推荐等稍后）：
     // 一律换成同形的空值，入口与列表照常渲染成「还没有」，不必在每处判空
-    readonly property var pe: ({
-        daily: source.p.daily || { date: "", tracks: [] },
-        heart: source.p.heart || { seed: null, tracks: [] },
-        radar: source.p.radar || { cover: "", description: "", tracks: [] },
-        similar: source.p.similar || { seed: null, tracks: [] },
-        liked: source.p.liked || { count: 0, tracks: [] },
-        fm: source.p.fm || { tracks: [] },
-        playlistDetails: source.p.playlistDetails || {},
-    })
+    readonly property var pe: {
+        const obj = {};
+        const defs = {
+            daily: { date: "", tracks: [] },
+            heart: { seed: null, tracks: [] },
+            radar: { cover: "", description: "", tracks: [] },
+            similar: { seed: null, tracks: [] },
+            liked: { count: 0, tracks: [] },
+            fm: { tracks: [] },
+            playlistDetails: {},
+        };
+        for (const k in defs) {
+            Object.defineProperty(obj, k, {
+                enumerable: true,
+                get: () => source.p[k] || defs[k],
+            });
+        }
+        return obj;
+    }
 
-    // 红心：id → true 的查找表（一千多首，逐行查要 O(1)）
-    // live：Store 先改 likedIds（乐观），失败时改回并发 likeFailed。
-    // 原型：点红心只改这份内存里的覆盖，不写任何地方
+    // 红心：live 走 C++ O(1) QSet；原型用内存查找表
     property var likedOverride: ({})
     readonly property var likedSet: {
+        if (source._nativeStore)
+            return ({});
         const set = {};
         for (const id of (source.p.likedIds || []))
             set[id] = true;
@@ -123,7 +281,16 @@ QtObject {
             set[id] = source.likedOverride[id];
         return set;
     }
-    function isLiked(id) { return source.likedSet[id] === true; }
+    readonly property double likedCount: source._nativeStore
+        ? source.live.likedCount
+        : ((source.pe.liked && source.pe.liked.count) || 0)
+    function isLiked(id) {
+        if (source._nativeStore) {
+            void source.live.likedVersion;
+            return source.live.isLiked(id);
+        }
+        return source.likedSet[id] === true;
+    }
     function setLiked(id, liked) {
         if (source.live) {
             source.live.setLiked(id, liked);
@@ -758,10 +925,16 @@ QtObject {
     function lyricIndex(lines, elapsed) {
         if (!source.lyricsTimed(lines))
             return -1;
-        let i = 0;
-        while (i + 1 < lines.length && lines[i + 1].t <= elapsed)
-            i++;
-        return i;
+        let lo = 0;
+        let hi = lines.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (lines[mid].t <= elapsed)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+        return lo;
     }
 
     function lyrics(trackId) {
@@ -866,6 +1039,7 @@ QtObject {
         const daily = p.daily.tracks;
         const radar = p.radar;
         const heart = p.heart;
+        const likedFirstCover = source._nativeStore ? ((source._slotMeta("p", "liked") || {}).firstCover || "") : source.firstCover(p.liked.tracks);
         // 封面避开种子歌：种子就是红心第一首，和旁边「我喜欢的音乐」的封面会重复
         const heartCover = (heart.tracks.find(t => !heart.seed || t.id !== heart.seed.id) || heart.seed || {}).cover;
         return [
@@ -879,8 +1053,8 @@ QtObject {
             { key: "radar", title: "私人雷达", cover: source.sized(radar.cover, 400), symbol: "games-highscores-symbolic",
               caption: radar.description ? radar.description.split("|")[0] : "每天更新" },
             similarEntry,
-            p.liked.count > 0
-                ? { key: "liked", title: "我喜欢的音乐", cover: source.sized(source.firstCover(p.liked.tracks), 400), caption: p.liked.count + " 首" }
+            source.likedCount > 0
+                ? { key: "liked", title: "我喜欢的音乐", cover: source.sized(likedFirstCover, 400), caption: source.likedCount + " 首" }
                 : { key: "liked", title: "我喜欢的音乐", symbol: "love-symbolic", caption: "还没有红心歌曲" },
         ];
     }
@@ -888,33 +1062,60 @@ QtObject {
     // 列表页：{ heading, cover, facts, description, tracks, ranked, emptyText, ... }
     function list(key) {
         const p = source.pe;
+        const nativeStore = source._nativeStore;
         switch (key) {
         case "daily": {
             // 没有历史日推（不是黑胶 VIP，或刚开始用）时，服务器给一句原因，跟在说明后面
             const history = source.dailyHistory();
             const why = history && history.dates.length === 0 ? history.noHistoryMessage : "";
+            const dm = nativeStore ? (source._slotMeta("p", "daily") || {}) : p.daily;
+            const dCover = nativeStore ? (dm.firstCover || "") : source.firstCover(p.daily.tracks);
+            const dCount = nativeStore ? (dm.trackCount || 0) : p.daily.tracks.length;
             return {
-                heading: "每日推荐", cover: source.sized(source.firstCover(p.daily.tracks), 560), tracks: p.daily.tracks,
+                heading: "每日推荐", cover: source.sized(dCover, 560), tracks: nativeStore ? [] : p.daily.tracks,
+                trackListKey: nativeStore ? "daily" : "",
                 showReason: true, days: source.dailyDays(history),
-                facts: [{ label: p.daily.date }, source.songs(p.daily.tracks.length)],
+                facts: [{ label: dm.date || "" }, source.songs(dCount)],
                 description: "根据你的口味生成，每天 6:00 更新" + (why ? "。" + why : ""),
                 emptyText: "今天的推荐还在生成，稍后再来" };
         }
-        case "radar": return {
-            heading: "私人雷达", cover: source.sized(p.radar.cover, 560), tracks: p.radar.tracks,
-            facts: [source.songs(p.radar.tracks.length)],
-            description: p.radar.description ? p.radar.description.split("|")[0] : "", emptyText: "雷达还没扫到新歌" };
-        case "similar": return {
-            heading: "相似歌曲", cover: source.sized(source.firstCover(p.similar.tracks), 560), tracks: p.similar.tracks,
-            facts: [source.songs(p.similar.tracks.length)],
-            description: p.similar.seed ? "和" + source.quoted(p.similar.seed.name) + "（" + p.similar.seed.artist + "）相似" : "",
-            emptyText: "还没找到相似的歌" };
-        case "liked": return {
-            heading: "我喜欢的音乐", cover: source.sized(source.firstCover(p.liked.tracks), 560), tracks: p.liked.tracks,
-            facts: [source.songs(p.liked.count)], description: "", emptyText: "还没有红心歌曲" };
-        case "recent": return {
-            heading: "最近播放", cover: source.sized(source.firstCover(source.recent.tracks), 560), tracks: source.recent.tracks,
-            facts: [source.songs(source.recent.total)], description: "", emptyText: "还没有播放记录" };
+        case "radar": {
+            const rm = nativeStore ? (source._slotMeta("p", "radar") || {}) : p.radar;
+            const rCount = nativeStore ? (rm.trackCount || 0) : p.radar.tracks.length;
+            return {
+                heading: "私人雷达", cover: source.sized(rm.cover || "", 560), tracks: nativeStore ? [] : p.radar.tracks,
+                trackListKey: nativeStore ? "radar" : "",
+                facts: [source.songs(rCount)],
+                description: rm.description ? rm.description.split("|")[0] : "", emptyText: "雷达还没扫到新歌" };
+        }
+        case "similar": {
+            const sm = nativeStore ? (source._slotMeta("p", "similar") || {}) : p.similar;
+            const sCover = nativeStore ? (sm.firstCover || "") : source.firstCover(p.similar.tracks);
+            const sCount = nativeStore ? (sm.trackCount || 0) : p.similar.tracks.length;
+            return {
+                heading: "相似歌曲", cover: source.sized(sCover, 560), tracks: nativeStore ? [] : p.similar.tracks,
+                trackListKey: nativeStore ? "similar" : "",
+                facts: [source.songs(sCount)],
+                description: sm.seed ? "和" + source.quoted(sm.seed.name) + "（" + sm.seed.artist + "）相似" : "",
+                emptyText: "还没找到相似的歌" };
+        }
+        case "liked": {
+            const lm = nativeStore ? (source._slotMeta("p", "liked") || {}) : p.liked;
+            const lCover = nativeStore ? (lm.firstCover || "") : source.firstCover(p.liked.tracks);
+            const lCount = nativeStore ? (lm.count || 0) : p.liked.count;
+            return {
+                heading: "我喜欢的音乐", cover: source.sized(lCover, 560), tracks: nativeStore ? [] : p.liked.tracks,
+                trackListKey: nativeStore ? "liked" : "",
+                facts: [source.songs(lCount)], description: "", emptyText: "还没有红心歌曲" };
+        }
+        case "recent": {
+            const rm = nativeStore ? (source._slotMeta("p", "recent") || {}) : source.recent;
+            const rCover = nativeStore ? (rm.firstCover || "") : source.firstCover(source.recent.tracks);
+            return {
+                heading: "最近播放", cover: source.sized(rCover, 560), tracks: nativeStore ? [] : source.recent.tracks,
+                trackListKey: nativeStore ? "recent" : "",
+                facts: [source.songs(rm.total || 0)], description: "", emptyText: "还没有播放记录" };
+        }
         case "downloads": {
             const tracks = source.downloaded.map(d => source.downloadedTrack(d));
             const bytes = source.downloaded.reduce((n, d) => n + (d.size || 0), 0);
@@ -924,12 +1125,16 @@ QtObject {
                 description: "", folder: source.downloads ? source.downloads.directory : "",
                 emptyText: "还没有下载的歌：在歌曲的菜单里点「下载」" };
         }
-        case "cloud":
+        case "cloud": {
             source.need("cloud");   // 首屏只有第一页；打开才取全（取全之后 Store 不再发请求）
+            const cm = source.cloudHeader();
+            const cCover = nativeStore ? (cm.firstCover || "") : source.firstCover(cm.tracks || []);
             return {
-            heading: "音乐云盘", cover: source.sized(source.firstCover(source.cloud.tracks), 560), tracks: source.cloud.tracks,
-            facts: [source.songs(source.cloud.count), { value: source.fileSize(source.cloud.size), label: "/ " + source.fileSize(source.cloud.maxSize) }],
-            description: "", uploadable: true, emptyText: "云盘里还没有歌：点「上传」把本机的歌传上来" };
+                heading: "音乐云盘", cover: source.sized(cCover, 560), tracks: nativeStore ? [] : (cm.tracks || []),
+                trackListKey: nativeStore ? "cloud" : "",
+                facts: [source.songs(cm.count || 0), { value: source.fileSize(cm.size || 0), label: "/ " + source.fileSize(cm.maxSize || 0) }],
+                description: "", uploadable: true, emptyText: "云盘里还没有歌：点「上传」把本机的歌传上来" };
+        }
         default: {
             // 歌单：key = "playlist:<id>"，推荐歌单与「我的」歌单都可以。卡片不带曲目，
             // 曲目在按需取回的 playlistDetails 里；还没有就向 live 要一次
@@ -940,19 +1145,24 @@ QtObject {
                     return { heading: "", cover: "", tracks: [], facts: [], description: "",
                              listId: 0, owned: false, subscribed: false, playlistId: 0,
                              failed: false, emptyText: "歌单不存在" };
-                const detail = (p.playlistDetails || {})[id] || {};
+                const detail = nativeStore
+                    ? (source._keyedMeta("p", "playlistDetails", id) || {})
+                    : ((p.playlistDetails || {})[id] || {});
                 const card = source.playlists.concat(source.myPlaylists, source.toplists).find(pl => pl.id === id)
                     || { id: id, name: detail.name || "", cover: detail.cover || "", count: detail.count || 0 };
-                const tracks = detail.tracks || [];
+                const missing = nativeStore ? !detail.hasTracks : (detail.tracks === undefined);
                 // 只在详情还没取回时要一次：取回来是空歌单（tracks 为 []）也算取到了，
                 // 否则每次 put 触发重新求值都会再发一次，空歌单会让请求无限翻倍
-                if (detail.tracks === undefined)
+                if (missing)
                     source.need(key);
                 const mine = source.myPlaylists.find(pl => pl.id === id);
-                const owned = mine !== undefined && mine.owned && id !== (p.liked.id || 0);
+                const likedId = nativeStore ? ((source._slotMeta("p", "liked") || {}).id || 0) : (p.liked.id || 0);
+                const owned = mine !== undefined && mine.owned && id !== likedId;
                 // 隐私与标签：歌单卡片带的（我的歌单）优先，其次是按需取回的详情；privacy 10 = 私密
                 const privacy = card.privacy !== undefined ? card.privacy : detail.privacy || 0;
-                return { heading: card.name, cover: source.sized(card.cover, 560), tracks: tracks,
+                return { heading: card.name, cover: source.sized(card.cover, 560),
+                         tracks: nativeStore ? [] : (detail.tracks || []),
+                         trackListKey: nativeStore ? key : "",
                          card: card,   // 收藏时原样交给 Store，放进「收藏的歌单」
                          ranked: source.toplists.some(t => t.id === id),
                          facts: card.count > 0 ? [source.songs(card.count)] : [],
@@ -1004,14 +1214,23 @@ QtObject {
                          failed: r.failed, emptyText: r.pending ? "正在取回节目…" : "这个电台还没有节目" };
             }
             if (key.startsWith("album:")) {
-                const al = source.album(Number(key.slice(6)));
+                const albumId = Number(key.slice(6));
+                const al = nativeStore
+                    ? (source._keyedMeta("d", "album", albumId) || source.emptyAlbum(albumId, Boolean(source.failure(key))))
+                    : source.album(albumId);
+                if (nativeStore && !al.hasTracks)
+                    source.need(key);
                 const year = al.publishTime > 0 ? new Date(al.publishTime).getFullYear() : 0;
                 const facts = [{ label: al.artist, artistId: al.artistId }];
                 if (year > 0)
                     facts.push({ label: String(year) });
-                if (al.tracks.length > 0)
-                    facts.push(source.songs(al.tracks.length));
-                return { heading: al.name, cover: source.sized(al.cover, 560), tracks: al.tracks, facts: facts, isAlbum: true,
+                const alCount = nativeStore ? (al.trackCount || 0) : al.tracks.length;
+                if (alCount > 0)
+                    facts.push(source.songs(alCount));
+                return { heading: al.name, cover: source.sized(al.cover, 560),
+                         tracks: nativeStore ? [] : al.tracks,
+                         trackListKey: nativeStore ? key : "",
+                         facts: facts, isAlbum: true,
                          albumId: al.id, subscribed: al.subscribed === true,
                          description: source.unindent(al.description) || (al.company ? "发行：" + al.company : ""),
                          failed: Boolean(source.failure(key)),
@@ -1023,7 +1242,10 @@ QtObject {
                 facts.push({ value: pl.plays >= 1e8 ? (pl.plays / 1e8).toFixed(1) + " 亿" : pl.plays >= 1e4 ? Math.round(pl.plays / 1e4) + " 万" : String(pl.plays), label: "次播放" });
             // 热歌榜本身就是一个歌单：带上 id，分享、收藏、评论与别的歌单一样
             const followed = source.myPlaylists.some(m => m.id === pl.id && !m.owned);
-            return { heading: pl.name, cover: source.sized(pl.cover, 560), tracks: source.d.tracks, ranked: true,
+            return { heading: pl.name, cover: source.sized(pl.cover, 560),
+                     tracks: nativeStore ? [] : source.d.tracks,
+                     trackListKey: nativeStore ? "hot" : "",
+                     ranked: true,
                      facts: facts, description: pl.description, emptyText: "榜单暂时为空",
                      listId: pl.id || 0, owned: false, subscribed: followed, playlistId: 0 };
         }

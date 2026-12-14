@@ -56,7 +56,8 @@ Item {
             property var items: []
             width: 300
             height: 200
-            model: GrowingModel { values: paged.items }
+            model: pagedFeed.model
+            GrowingModel { id: pagedFeed; values: paged.items }
             delegate: Text {
                 required property int index
                 width: 300

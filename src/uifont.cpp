@@ -36,6 +36,10 @@ QString familyOf(FcPattern *font)
 QString installed(const QString &family, bool exact)
 {
     FcPattern *pattern = FcPatternCreate();
+    if (exact) {
+        FcPatternAddString(pattern, FC_FAMILY,
+                           reinterpret_cast<const FcChar8 *>(family.toUtf8().constData()));
+    }
     FcObjectSet *objects = FcObjectSetBuild(FC_FAMILY, FC_CHARSET, nullptr);
     FcFontSet *fonts = FcFontList(nullptr, pattern, objects);
     const QString marker = traditional() ? QStringLiteral(" TC") : QStringLiteral(" SC");

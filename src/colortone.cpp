@@ -52,7 +52,7 @@ QColor systemColor(KColorScheme::ColorSet set)
     return KColorScheme(QPalette::Active, set, systemConfig()).background().color();
 }
 
-bool shouldSynthesize()
+bool shouldSynthesize(const KSharedConfigPtr &config)
 {
     if (qEnvironmentVariable("YUNTING_TONE") == QLatin1String("0"))
         return false;
@@ -61,7 +61,7 @@ bool shouldSynthesize()
     if (MaterialYou::activeSchemeIsMaterialYou())
         return false;
     // 有色调的自定义方案保持原样，只给中性方案（Breeze 默认）生成
-    return ColorTone::isNeutral(systemColor(KColorScheme::Window));
+    return ColorTone::isNeutral(KColorScheme(QPalette::Active, KColorScheme::Window, config).background().color());
 }
 
 QString schemePath(const MaterialYou::Scheme &scheme, bool dark)
@@ -96,9 +96,8 @@ QString schemePath(const MaterialYou::Scheme &scheme, bool dark)
     return QFile::exists(path) ? path : QString();
 }
 
-QString synthesize()
+QString synthesize(const KSharedConfigPtr &config)
 {
-    const KSharedConfigPtr config = systemConfig();
     const QColor seed = KColorScheme(QPalette::Active, KColorScheme::Selection, config).background().color();
     const QColor window = KColorScheme(QPalette::Active, KColorScheme::Window, config).background().color();
     const bool dark = window.lightnessF() < 0.5;
@@ -119,12 +118,12 @@ QString synthesize()
     return path;
 }
 
-void clearOverride()
+void clearOverride(const KSharedConfigPtr &config)
 {
     if (!state().applied)
         return;
     QCoreApplication::instance()->setProperty(kSchemeProperty, QVariant());
-    QGuiApplication::setPalette(KColorScheme::createApplicationPalette(systemConfig()));
+    QGuiApplication::setPalette(KColorScheme::createApplicationPalette(config));
     state().applied = false;
     state().path.clear();
 }
@@ -134,10 +133,11 @@ void refresh()
     if (state().refreshing)
         return;
     state().refreshing = true;
-    if (shouldSynthesize())
-        synthesize();
+    const KSharedConfigPtr config = systemConfig();
+    if (shouldSynthesize(config))
+        synthesize(config);
     else
-        clearOverride();
+        clearOverride(config);
     state().refreshing = false;
 }
 
@@ -183,11 +183,12 @@ bool isNeutral(const QColor &background)
 QString apply()
 {
     installWatcher();
-    if (!shouldSynthesize()) {
-        clearOverride();
+    const KSharedConfigPtr config = systemConfig();
+    if (!shouldSynthesize(config)) {
+        clearOverride(config);
         return {};
     }
-    return synthesize();
+    return synthesize(config);
 }
 
 } // namespace ColorTone

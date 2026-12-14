@@ -1,13 +1,13 @@
 #include "querycache.h"
 #include "perf.h"
 
+#include <QDataStream>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonDocument>
-#include <QJsonObject>
+#include <QIODevice>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -21,19 +21,176 @@ constexpr qint64 kDay = 24 * 60 * 60;
 constexpr qint64 kValueLimit = 50 * 1024 * 1024;
 // 只更新 lastUsed 时按分钟聚合，避免每次命中都写一遍
 constexpr qint64 kTouchResolution = 60;
+constexpr quint32 kCacheMagic = 0x59544331; // "YTC1"
+
+enum class ValueTag : quint8 {
+    Invalid = 0,
+    Null = 1,
+    Bool = 2,
+    Int64 = 3,
+    Double = 4,
+    String = 5,
+    StringList = 6,
+    List = 7,
+    Map = 8,
+};
+
+void writeVariant(QDataStream &out, const QVariant &value)
+{
+    if (!value.isValid()) {
+        out << quint8(ValueTag::Invalid);
+        return;
+    }
+    switch (value.typeId()) {
+    case QMetaType::Nullptr:
+        out << quint8(ValueTag::Null);
+        return;
+    case QMetaType::Bool:
+        out << quint8(ValueTag::Bool) << quint8(value.toBool() ? 1 : 0);
+        return;
+    case QMetaType::Int:
+    case QMetaType::UInt:
+    case QMetaType::LongLong:
+    case QMetaType::ULongLong:
+        out << quint8(ValueTag::Int64) << value.toLongLong();
+        return;
+    case QMetaType::Double:
+    case QMetaType::Float:
+        out << quint8(ValueTag::Double) << value.toDouble();
+        return;
+    case QMetaType::QString:
+        out << quint8(ValueTag::String) << value.toString();
+        return;
+    case QMetaType::QStringList:
+        out << quint8(ValueTag::StringList) << value.toStringList();
+        return;
+    case QMetaType::QVariantList: {
+        const QVariantList list = value.toList();
+        out << quint8(ValueTag::List) << quint32(list.size());
+        for (const QVariant &item : list)
+            writeVariant(out, item);
+        return;
+    }
+    case QMetaType::QVariantMap: {
+        const QVariantMap map = value.toMap();
+        out << quint8(ValueTag::Map) << quint32(map.size());
+        for (auto it = map.cbegin(); it != map.cend(); ++it) {
+            out << it.key();
+            writeVariant(out, it.value());
+        }
+        return;
+    }
+    default:
+        out << quint8(ValueTag::String) << value.toString();
+        return;
+    }
+}
+
+bool readVariant(QDataStream &in, QVariant &out)
+{
+    quint8 rawTag = 0;
+    in >> rawTag;
+    if (in.status() != QDataStream::Ok)
+        return false;
+    switch (static_cast<ValueTag>(rawTag)) {
+    case ValueTag::Invalid:
+        out = QVariant();
+        return true;
+    case ValueTag::Null:
+        out = QVariant::fromValue(nullptr);
+        return true;
+    case ValueTag::Bool: {
+        quint8 b = 0;
+        in >> b;
+        out = bool(b != 0);
+        return in.status() == QDataStream::Ok;
+    }
+    case ValueTag::Int64: {
+        qint64 v = 0;
+        in >> v;
+        out = v;
+        return in.status() == QDataStream::Ok;
+    }
+    case ValueTag::Double: {
+        double v = 0;
+        in >> v;
+        out = v;
+        return in.status() == QDataStream::Ok;
+    }
+    case ValueTag::String: {
+        QString s;
+        in >> s;
+        out = std::move(s);
+        return in.status() == QDataStream::Ok;
+    }
+    case ValueTag::StringList: {
+        QStringList sl;
+        in >> sl;
+        out = std::move(sl);
+        return in.status() == QDataStream::Ok;
+    }
+    case ValueTag::List: {
+        quint32 n = 0;
+        in >> n;
+        if (in.status() != QDataStream::Ok || n > 1000000)
+            return false;
+        QVariantList list;
+        list.reserve(qsizetype(n));
+        for (quint32 i = 0; i < n; ++i) {
+            QVariant item;
+            if (!readVariant(in, item))
+                return false;
+            list.append(std::move(item));
+        }
+        out = std::move(list);
+        return true;
+    }
+    case ValueTag::Map: {
+        quint32 n = 0;
+        in >> n;
+        if (in.status() != QDataStream::Ok || n > 1000000)
+            return false;
+        QVariantMap map;
+        for (quint32 i = 0; i < n; ++i) {
+            QString k;
+            QVariant v;
+            in >> k;
+            if (in.status() != QDataStream::Ok || !readVariant(in, v))
+                return false;
+            map.insert(k, std::move(v));
+        }
+        out = std::move(map);
+        return true;
+    }
+    }
+    return false;
+}
 
 std::optional<QVariant> decodeValue(const QByteArray &stored)
 {
-    const QJsonObject root = QJsonDocument::fromJson(stored).object();
-    if (!root.contains(QStringLiteral("v")))
+    QDataStream in(stored);
+    in.setVersion(QDataStream::Qt_6_0);
+    in.setByteOrder(QDataStream::LittleEndian);
+    quint32 magic = 0;
+    in >> magic;
+    if (in.status() != QDataStream::Ok || magic != kCacheMagic)
         return std::nullopt;
-    return root.value(QStringLiteral("v")).toVariant();
+    QVariant value;
+    if (!readVariant(in, value) || !in.atEnd())
+        return std::nullopt;
+    return value;
 }
 
 QByteArray encodeValue(const QVariant &value)
 {
-    return QJsonDocument(QJsonObject{{QStringLiteral("v"), QJsonValue::fromVariant(value)}})
-        .toJson(QJsonDocument::Compact);
+    QByteArray out;
+    out.reserve(256);
+    QDataStream stream(&out, QIODevice::WriteOnly);
+    stream.setVersion(QDataStream::Qt_6_0);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    stream << kCacheMagic;
+    writeVariant(stream, value);
+    return out;
 }
 
 qint64 totalBytes(QSqlDatabase &db)
@@ -121,10 +278,13 @@ std::optional<QueryCache::Entry> QueryCache::read(const QString &key) const
     query.addBindValue(key);
     if (!query.exec() || !query.next())
         return std::nullopt;
-    const auto value = decodeValue(query.value(0).toByteArray());
+    const QByteArray raw = query.value(0).toByteArray();
+    const auto value = decodeValue(raw);
     if (!value)
         return std::nullopt;
-    return Entry{*value, query.value(1).toLongLong(), query.value(2).toLongLong()};
+    Entry entry{*value, query.value(1).toLongLong(), query.value(2).toLongLong(), raw.size()};
+    m_entries.insert(key, entry);
+    return entry;
 }
 
 void QueryCache::touch(const QString &key, Entry entry)
@@ -184,7 +344,8 @@ void QueryCache::startFetch(const QString &key, const Fetcher &fetch, const Deli
         }
         if (keep) {
             const qint64 now = QDateTime::currentSecsSinceEpoch();
-            m_entries.insert(key, {value, now, now});
+            const qint64 prevBytes = m_entries.value(key).diskBytes;
+            m_entries.insert(key, {value, now, now, prevBytes});
             if (persistent(key)) {
                 m_dirty.insert(key);
                 scheduleFlush();
@@ -206,7 +367,8 @@ QVariant QueryCache::peek(const QString &key) const
 void QueryCache::remember(const QString &key, const QVariant &value)
 {
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    m_entries.insert(key, {value, now, now});
+    const qint64 prevBytes = m_entries.value(key).diskBytes;
+    m_entries.insert(key, {value, now, now, prevBytes});
     if (!persistent(key))
         return;
     m_dirty.insert(key);
@@ -266,8 +428,11 @@ bool QueryCache::openDatabase()
             // 缓存里有个人数据：与旧版 JSON 文件一样只给本用户读写
             QFile::setPermissions(m_diskPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
             QSqlQuery query(db);
-            // 缓存丢了可以重建，不必为每次提交等 fsync
+            // 缓存丢了可以重建，不必为每次提交等 fsync；WAL + 内存临时表减少磁盘锁争用
+            query.exec(QStringLiteral("PRAGMA journal_mode = WAL"));
             query.exec(QStringLiteral("PRAGMA synchronous = NORMAL"));
+            query.exec(QStringLiteral("PRAGMA temp_store = MEMORY"));
+            query.exec(QStringLiteral("PRAGMA cache_size = -8000"));
             ok = query.exec(QStringLiteral(
                      "CREATE TABLE IF NOT EXISTS entries ("
                      "key TEXT PRIMARY KEY, value BLOB NOT NULL, "
@@ -343,48 +508,57 @@ void QueryCache::flush()
     }
 
     bool ok = true;
-    for (const QString &key : dirty) {
-        const auto it = m_entries.constFind(key);
-        if (it == m_entries.constEnd())
-            continue;
-        qint64 oldBytes = 0;
+    if (!dirty.isEmpty()) {
         QSqlQuery old(db);
         old.prepare(QStringLiteral("SELECT LENGTH(value) FROM entries WHERE key = ?"));
-        old.addBindValue(key);
-        if (old.exec() && old.next())
-            oldBytes = old.value(0).toLongLong();
-
-        const QByteArray stored = encodeValue(it->value);
         QSqlQuery write(db);
         write.prepare(QStringLiteral(
             "INSERT OR REPLACE INTO entries (key, value, fetched_at, last_used) VALUES (?, ?, ?, ?)"));
-        write.addBindValue(key);
-        write.addBindValue(stored);
-        write.addBindValue(it->fetchedAt);
-        write.addBindValue(it->lastUsed);
-        if (!write.exec()) {
-            qWarning() << "query cache: write failed" << key << write.lastError().text();
-            ok = false;
-            break;
+        for (const QString &key : dirty) {
+            const auto it = m_entries.find(key);
+            if (it == m_entries.end())
+                continue;
+            qint64 oldBytes = it->diskBytes;
+            if (oldBytes < 0) {
+                oldBytes = 0;
+                old.bindValue(0, key);
+                if (old.exec() && old.next())
+                    oldBytes = old.value(0).toLongLong();
+                old.finish();
+            }
+
+            const QByteArray stored = encodeValue(it->value);
+            write.bindValue(0, key);
+            write.bindValue(1, stored);
+            write.bindValue(2, it->fetchedAt);
+            write.bindValue(3, it->lastUsed);
+            if (!write.exec()) {
+                qWarning() << "query cache: write failed" << key << write.lastError().text();
+                ok = false;
+                break;
+            }
+            write.finish();
+            it->diskBytes = stored.size();
+            m_bytes += stored.size() - oldBytes;
         }
-        m_bytes += stored.size() - oldBytes;
     }
-    if (ok) {
+    if (ok && !touched.isEmpty()) {
+        QSqlQuery write(db);
+        write.prepare(QStringLiteral("UPDATE entries SET last_used = ? WHERE key = ?"));
         for (const QString &key : touched) {
             if (dirty.contains(key))
                 continue;
             const auto it = m_entries.constFind(key);
             if (it == m_entries.constEnd())
                 continue;
-            QSqlQuery write(db);
-            write.prepare(QStringLiteral("UPDATE entries SET last_used = ? WHERE key = ?"));
-            write.addBindValue(it->lastUsed);
-            write.addBindValue(key);
+            write.bindValue(0, it->lastUsed);
+            write.bindValue(1, key);
             if (!write.exec()) {
                 qWarning() << "query cache: touch failed" << key << write.lastError().text();
                 ok = false;
                 break;
             }
+            write.finish();
         }
     }
     if (ok && db.commit()) {

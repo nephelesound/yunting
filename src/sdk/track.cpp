@@ -23,9 +23,14 @@ Error parseError(const JsonReader &reader, const QString &path)
 
 // 数组元素不是对象时按空对象解析：旧归一化对缺失/异构行也返回默认值，而不是整片失败
 Result<Track> trackFrom(const QJsonObject &song, const QJsonObject &privilege,
-                        const QString &path)
+                        const QString &pathPrefix, qsizetype index)
 {
-    JsonReader reader(song, path);
+    const auto fullPath = [&pathPrefix, index](const QString &suffix = {}) -> QString {
+        const QString base = index >= 0 ? pathPrefix + u'[' + QString::number(index) + u']' : pathPrefix;
+        return suffix.isEmpty() ? base : base + suffix;
+    };
+
+    JsonReader reader(song, {});
     Track out;
     out.id = reader.integer("id");
     out.name = reader.string("name");
@@ -37,19 +42,21 @@ Result<Track> trackFrom(const QJsonObject &song, const QJsonObject &privilege,
     out.artists.reserve(artistValues.size());
     for (qsizetype i = 0; i < artistValues.size(); ++i) {
         const QJsonObject object = artistValues.at(i).toObject();
-        JsonReader artistReader(object, QStringLiteral("%1.artists[%2]").arg(path).arg(i));
+        JsonReader artistReader(object, {});
         TrackArtist artist;
         artist.id = artistReader.integer("id");
         artist.name = artistReader.string("name");
-        if (!artistReader.ok())
-            return Result<Track>::failure(parseError(artistReader, artistReader.path()));
+        if (!artistReader.ok()) {
+            const QString artistPath = fullPath(QStringLiteral(".artists[%1]").arg(i));
+            return Result<Track>::failure(parseError(artistReader, artistPath + u'.' + artistReader.error()));
+        }
         out.artists.append(artist);
     }
 
     const QJsonValue al = song.value(QStringLiteral("al"));
     const QJsonObject album = al.isObject() ? al.toObject()
                                             : song.value(QStringLiteral("album")).toObject();
-    JsonReader albumReader(album, path + QStringLiteral(".album"));
+    JsonReader albumReader(album, {});
     out.albumId = albumReader.integer("id");
     out.albumName = albumReader.string("name");
     out.cover = albumReader.string("picUrl");
@@ -72,15 +79,15 @@ Result<Track> trackFrom(const QJsonObject &song, const QJsonObject &privilege,
     out.mv = static_cast<qint64>(mv != 0 ? mv : reader.number("mvid"));
 
     if (!reader.ok())
-        return Result<Track>::failure(parseError(reader, reader.path()));
+        return Result<Track>::failure(parseError(reader, fullPath() + u'.' + reader.error()));
     if (!albumReader.ok())
-        return Result<Track>::failure(parseError(albumReader, albumReader.path()));
+        return Result<Track>::failure(parseError(albumReader, fullPath(QStringLiteral(".album")) + u'.' + albumReader.error()));
 
     // 平行数组里的 privilege 优先；没有时读歌曲内嵌的那个
     const QJsonObject privilegeObject = !privilege.isEmpty()
         ? privilege : song.value(QStringLiteral("privilege")).toObject();
     if (!privilegeObject.isEmpty()) {
-        JsonReader privilegeReader(privilegeObject, path + QStringLiteral(".privilege"));
+        JsonReader privilegeReader(privilegeObject, {});
         out.privilege.present = true;
         out.privilege.hasFee = privilegeReader.has("fee");
         out.privilege.fee = privilegeReader.number("fee");
@@ -90,7 +97,7 @@ Result<Track> trackFrom(const QJsonObject &song, const QJsonObject &privilege,
         out.privilege.payed = privilegeReader.truthy("payed");
         if (!privilegeReader.ok())
             return Result<Track>::failure(
-                parseError(privilegeReader, privilegeReader.path()));
+                parseError(privilegeReader, fullPath(QStringLiteral(".privilege")) + u'.' + privilegeReader.error()));
     }
     return Result<Track>::success(std::move(out));
 }
@@ -127,7 +134,7 @@ Result<PlaylistCard> cardFrom(const QJsonObject &playlist, const char *coverKey,
 
 Result<Track> parseTrack(const QJsonObject &song, const QJsonObject &privilege)
 {
-    return trackFrom(song, privilege, QStringLiteral("song"));
+    return trackFrom(song, privilege, QStringLiteral("song"), -1);
 }
 
 Result<QList<Track>> parseTracks(const QJsonArray &songs, const QJsonArray &privileges)
@@ -143,11 +150,12 @@ Result<QList<Track>> parseTracks(const QJsonArray &songs, const QJsonArray &priv
     // 一首歌的字段类型不对只丢这一首（记下字段路径），不让整张列表（每日推荐、歌单）跟着没了
     QList<Track> out;
     out.reserve(songs.size());
+    const QString songsPrefix = QStringLiteral("songs");
     for (qsizetype i = 0; i < songs.size(); ++i) {
         const QJsonObject song = songs.at(i).toObject();
         const auto parsed = trackFrom(
             song, byId.value(song.value(QStringLiteral("id")).toDouble()),
-            QStringLiteral("songs[%1]").arg(i));
+            songsPrefix, i);
         if (!parsed) {
             qWarning().noquote() << "skipped malformed song at" << parsed.error.path << parsed.error.message;
             continue;

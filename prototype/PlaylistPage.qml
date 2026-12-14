@@ -26,13 +26,27 @@ ScreenFrame {
     // 在这一列里找：歌名、别名、歌手、专辑都算，空格分开的几个词都要对上（不分大小写）
     property string filter: ""
     kept: ["pane", "listKey", "filter"]
+    readonly property string trackListKey: (page.list && page.list.trackListKey) || ""
+    property var _liveTracks: null
+    onTrackListKeyChanged: {
+        if (page._liveTracks) {
+            page._liveTracks.destroy();
+            page._liveTracks = null;
+        }
+        if (page.trackListKey !== "") {
+            page._liveTracks = Source.createTrackList(page.trackListKey, page);
+            if (page._liveTracks)
+                page._liveTracks.filter = page.reordering ? "" : page.filter;
+        }
+    }
+    onFilterChanged: if (page._liveTracks) page._liveTracks.filter = page.reordering ? "" : page.filter
     // 分页的列表（电台）只取到一部分，在里面找会漏，不给找
-    readonly property bool filterable: !page.list.paging && (page.list.tracks || []).length > 0
-    readonly property var filterWords: page.filterable
+    readonly property bool filterable: !page.list.paging && page.totalCount > 0
+    readonly property var filterWords: !page._liveTracks && page.filterable
         ? page.filter.toLowerCase().split(/\s+/).filter(word => word !== "") : []
     // 筛选时保留原位置，滚动到每一行时就不用再遍历整张榜单找名次。
     readonly property var filteredIndices: {
-        if (page.filterWords.length === 0)
+        if (page._liveTracks || page.filterWords.length === 0)
             return null;
         const indices = [];
         page.list.tracks.forEach((t, i) => {
@@ -43,11 +57,22 @@ ScreenFrame {
         return indices;
     }
     // 播放、随机播放、定位都对着屏幕上这份曲目。
-    readonly property var shownTracks: page.filteredIndices
-        ? page.filteredIndices.map(i => page.list.tracks[i]) : page.list.tracks || []
+    readonly property var shownTracks: page._liveTracks
+        ? []
+        : (page.filteredIndices ? page.filteredIndices.map(i => page.list.tracks[i]) : page.list.tracks || [])
+    readonly property int trackCount: page._liveTracks ? page._liveTracks.count : page.shownTracks.length
+    readonly property int totalCount: page._liveTracks ? page._liveTracks.fullCount : (page.list.tracks || []).length
+    function activeTracks() {
+        return page._liveTracks ? page._liveTracks.shownTracks() : page.shownTracks;
+    }
     findsInPage: filterField.visible && filterField.enabled
     // 排序按完整顺序提交，排序时不筛选
-    onReorderingChanged: if (page.reordering) page.filter = ""
+    onReorderingChanged: {
+        if (page.reordering)
+            page.filter = "";
+        if (page._liveTracks)
+            page._liveTracks.filter = page.reordering ? "" : page.filter;
+    }
     // 歌单（含榜单、红心、雷达这些本身就是歌单的）才有评论；专辑、电台、每日推荐没有
     readonly property var commentThread: (page.list.listId || 0) > 0 && !page.list.isAlbum && !page.list.paging
         ? Source.commentThread("playlist", page.list.listId) : null
@@ -72,7 +97,7 @@ ScreenFrame {
         page.shareRequested(page.list.isAlbum ? "album" : "playlist", page.shareId, page.list.heading, page.list.cover);
     }
     readonly property bool canReorder: page.loggedIn && (page.list.owned || false)
-        && (page.list.listId || 0) > 0 && (page.list.tracks || []).length > 1
+        && (page.list.listId || 0) > 0 && page.totalCount > 1
 
     heading: page.list.heading
 
@@ -98,7 +123,7 @@ ScreenFrame {
             Facts {
                 Layout.fillWidth: true
                 Layout.topMargin: Tokens.space4
-                items: page.list.facts
+                items: page.listKey === "liked" ? [Source.songs(Source.likedCount)] : page.list.facts
             }
             // 私密与标签：一行弱化的说明，跟在数字下面；都没有就不占地方
             Label {
@@ -126,14 +151,14 @@ ScreenFrame {
                 spacing: Tokens.space2
 
                 AccentButton {
-                    enabled: page.shownTracks.length > 0
+                    enabled: page.trackCount > 0
                     icon.name: "media-playback-start"
                     text: "播放"   // 在曲目列表上方，放的就是这一列；窗格 280 宽，留给后面带状态的动作
                     onClicked: page.playAllRequested()
                 }
                 // 与歌手页同一排：随机播放只留图标（悬停有提示），窗格 280 宽放得下其余带状态的动作
                 IconButton {
-                    enabled: page.shownTracks.length > 1
+                    enabled: page.trackCount > 1
                     icon.name: "media-playlist-shuffle"
                     text: "随机播放"
                     onClicked: page.shuffleRequested()
@@ -192,7 +217,7 @@ ScreenFrame {
                 Menu {
                     id: folderMenu
                     MenuItem {
-                        enabled: page.list.tracks.length > 0
+                        enabled: page.totalCount > 0
                         icon.name: "folder-open"
                         text: "打开文件夹"
                         onTriggered: Qt.openUrlExternally(page.list.folder)
@@ -412,8 +437,8 @@ ScreenFrame {
                 boundsBehavior: Flickable.StopAtBounds
                 // 与歌手页 / 评论区同一种模型：列表更新只增量追加，滚回顶部不会发生。
                 // 筛选不是追加：筛着时直接按行数重建一次，GrowingModel 照旧跟着完整的列
-                model: page.filterWords.length > 0 ? page.shownTracks.length : fullList
-                GrowingModel { id: fullList; values: page.list.tracks }
+                model: page._liveTracks ? page._liveTracks : (page.filterWords.length > 0 ? page.shownTracks.length : fullList.model)
+                GrowingModel { id: fullList; values: page._liveTracks ? [] : page.list.tracks }
                 currentIndex: -1
                 ScrollBar.vertical: AppScrollBar {}
                 WheelScroll { flickable: tracks }
@@ -429,21 +454,25 @@ ScreenFrame {
                 LocateCurrent {
                     parent: tracks
                     view: tracks
-                    index: page.shownTracks.findIndex(t => t.id === page.currentId)
+                    index: page.currentId > 0
+                        ? (page._liveTracks ? page._liveTracks.rowOfId(page.currentId) : page.shownTracks.findIndex(t => t.id === page.currentId))
+                        : -1
                 }
 
                 delegate: TrackTile {
-                    modelData: page.shownTracks[index] || ({ id: 0, name: "", artist: "", dur: 0, fee: 0, cover: "" })
+                    modelData: page._liveTracks
+                        ? page._liveTracks.at(index)
+                        : (page.shownTracks[index] || ({ id: 0, name: "", artist: "", dur: 0, fee: 0, cover: "" }))
                     width: tracks.width - tracks.rightMargin
                     ranked: page.list.ranked || false
-                    rank: (page.filteredIndices?.[index] ?? index) + 1
+                    rank: (page._liveTracks ? page._liveTracks.originalIndex(index) : (page.filteredIndices?.[index] ?? index)) + 1
                     current: modelData.id === page.currentId
                     showReason: page.list.showReason || false
                     showAlbum: !(page.list.isAlbum || false) && page.list.showAlbum !== false
                     locked: Format.blockedBy(modelData, page.vip) !== ""
                     menuContext: ({ playlistId: page.list.playlistId || 0 })
                     reordering: page.reordering
-                    canMoveDown: index < (page.list.tracks || []).length - 1
+                    canMoveDown: index < page.totalCount - 1
                     onActivated: index => page.activated(index)
                     onMoveRequested: (index, delta) => page.moveTrack(index, delta)
                 }
@@ -453,8 +482,8 @@ ScreenFrame {
                     anchors.centerIn: parent
                     width: parent.width - 2 * Tokens.pageMargin
                     visible: tracks.count === 0
-                    icon.name: page.filterWords.length > 0 ? "edit-find" : "view-media-playlist"
-                    text: page.filterWords.length > 0 ? "列表里没有" + Source.quoted(page.filter.trim())
+                    icon.name: page.filter.trim() !== "" && page.filterable ? "edit-find" : "view-media-playlist"
+                    text: page.filter.trim() !== "" && page.filterable ? "列表里没有" + Source.quoted(page.filter.trim())
                         : page.list.failed ? "曲目取不到，点此重试" : (page.list.emptyText || "这里还没有歌")
                     HoverHandler { enabled: page.list.failed === true; cursorShape: Qt.PointingHandCursor }
                     TapHandler {
@@ -492,7 +521,7 @@ ScreenFrame {
     // 上移 / 下移一次就提交完整顺序；Store 成功后会重建列表，所以一次只挪一步
     function moveTrack(index, delta) {
         const target = index + delta;
-        const source = page.list.tracks || [];
+        const source = page._liveTracks ? page._liveTracks.allTracks() : (page.list.tracks || []);
         if (target < 0 || target >= source.length)
             return;
         const ordered = source.slice();

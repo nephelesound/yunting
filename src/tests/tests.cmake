@@ -6,16 +6,19 @@ find_package(Qt6 REQUIRED COMPONENTS Test)
 # Every SDK parser/service test crosses the same transport seam. Keep the source
 # list and link flags here so adding a module is one target call, not a copy of
 # CMake boilerplate.
-set(YUNTING_SDK_TEST_TRANSPORT
+add_library(yunting_sdk_transport STATIC
     sdk/sdk_json.h sdk/sdk_json.cpp sdk/service.h sdk/service.cpp
     ncmclient.h ncmclient.cpp traffic.h traffic.cpp cookievault.h cookievault.cpp
     crypto.h crypto.cpp perf.h perf.cpp)
+target_include_directories(yunting_sdk_transport PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(yunting_sdk_transport PRIVATE -Wall -Wextra)
+target_link_libraries(yunting_sdk_transport PUBLIC Qt6::Core Qt6::Network Qt6Keychain::Qt6Keychain OpenSSL::Crypto)
+
 function(yunting_add_sdk_test name)
-    qt_add_executable(${name} tests/${name}_test.cpp ${ARGN} ${YUNTING_SDK_TEST_TRANSPORT})
+    qt_add_executable(${name} tests/${name}_test.cpp ${ARGN})
     target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_options(${name} PRIVATE -Wall -Wextra)
-    target_link_libraries(${name} PRIVATE Qt6::Core Qt6::Network Qt6::Test
-        Qt6Keychain::Qt6Keychain OpenSSL::Crypto)
+    target_link_libraries(${name} PRIVATE yunting_sdk_transport Qt6::Test)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
@@ -90,9 +93,9 @@ target_link_libraries(voiceplayer_test PRIVATE Qt6::Core Qt6::Test MpvQt::MpvQt)
 add_test(NAME voiceplayer COMMAND voiceplayer_test)
 
 # 重试策略：seam 是本地 QTcpServer（I/O 边界），不 mock NcmClient 内部
-qt_add_executable(retry_test tests/retry_test.cpp ncmclient.h ncmclient.cpp traffic.h traffic.cpp cookievault.h cookievault.cpp crypto.h crypto.cpp perf.h perf.cpp)
+qt_add_executable(retry_test tests/retry_test.cpp)
 target_compile_options(retry_test PRIVATE -Wall -Wextra)
-target_link_libraries(retry_test PRIVATE Qt6::Core Qt6::Network Qt6::Test Qt6Keychain::Qt6Keychain OpenSSL::Crypto)
+target_link_libraries(retry_test PRIVATE yunting_sdk_transport Qt6::Test)
 add_test(NAME retry COMMAND retry_test)
 
 # CookieVault 只测后备文件路径（钥匙串要守护进程与用户确认，不进单测）

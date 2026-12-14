@@ -71,12 +71,14 @@ private:
     void load();
     void save();
     void setDownloads(QVariantList downloads);
+    void rebuildIndex();
     int indexOf(double songId) const;
 
     NcmClient *m_client;
     QNetworkAccessManager *m_network;
     QString m_chosenDirectory;   // 用户选的文件夹；空串表示默认
     QVariantList m_downloads;
+    QHash<qint64, int> m_indexById;
     QHash<qint64, Job> m_jobs;
     quint64 m_nextJobToken = 0;
 };

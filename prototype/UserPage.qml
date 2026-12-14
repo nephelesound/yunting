@@ -344,7 +344,9 @@ ScreenFrame {
                 reuseItems: true
                 currentIndex: -1
                 boundsBehavior: Flickable.StopAtBounds
-                model: GrowingModel {
+                model: eventsFeed.model
+                GrowingModel {
+                    id: eventsFeed
                     values: page.events ? page.events.items : []
                     keyOf: e => e.id
                 }

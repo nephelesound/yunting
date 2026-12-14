@@ -107,34 +107,63 @@ void Store::flushLike(double songId)
     sendLike(songId, it->desired);
 }
 
+void Store::syncLikedIdsCache()
+{
+    m_likedIdSet.clear();
+    const QVariantList ids = m_personal.value(QStringLiteral("likedIds")).toList();
+    m_likedIdSet.reserve(ids.size());
+    for (const QVariant &v : ids)
+        m_likedIdSet.insert(v.toDouble());
+    ++m_likedVersion;
+    emit likedVersionChanged();
+}
+
+void Store::syncLikedCountCache()
+{
+    const double count = m_personal.value(QStringLiteral("liked")).toMap()
+                             .value(QStringLiteral("count")).toDouble();
+    if (m_likedCount != count) {
+        m_likedCount = count;
+        emit likedCountChanged();
+    }
+}
+
 // 乐观写入：保持原有顺序，过滤掉这首歌，目标为喜欢时追加到末尾。
 void Store::setLikedLocal(double songId, bool liked)
 {
     if (isLiked(songId) == liked)
         return;
 
-    QVariantList ids = m_personal.value("likedIds").toList();
-    for (qsizetype i = ids.size() - 1; i >= 0; --i)
-        if (ids.at(i).toDouble() == songId)
-            ids.removeAt(i);
-    if (liked)
+    QVariantList ids = m_personal.value(QStringLiteral("likedIds")).toList();
+    if (liked) {
+        m_likedIdSet.insert(songId);
         ids.append(songId);
-    put("likedIds", ids, true);
+    } else {
+        m_likedIdSet.remove(songId);
+        for (qsizetype i = ids.size() - 1; i >= 0; --i)
+            if (ids.at(i).toDouble() == songId)
+                ids.removeAt(i);
+    }
+    m_personal.insert(QStringLiteral("likedIds"), ids);
+    persistPersonalSlot(QStringLiteral("likedIds"), ids);
+    ++m_likedVersion;
+    emit likedVersionChanged();
+    emit personalSlotChanged(QStringLiteral("likedIds"));
 
-    const QVariant raw = m_personal.value("liked");
-    if (!raw.isValid() || raw.isNull())
-        return;
-    QVariantMap likedMap = raw.toMap();
-    likedMap.insert("count", std::max(0.0, likedMap.value("count").toDouble() + (liked ? 1 : -1)));
-    putLiked(likedMap);
+    const QVariant raw = m_personal.value(QStringLiteral("liked"));
+    if (raw.isValid() && !raw.isNull()) {
+        QVariantMap likedMap = raw.toMap();
+        likedMap.insert(QStringLiteral("count"),
+                        std::max(0.0, likedMap.value(QStringLiteral("count")).toDouble() + (liked ? 1 : -1)));
+        m_personal.insert(QStringLiteral("liked"), likedMap);
+        syncLikedCountCache();
+    }
+    emit personalChanged();
 }
 
 bool Store::isLiked(double songId) const
 {
-    for (const QVariant &v : m_personal.value("likedIds").toList())
-        if (v.toDouble() == songId)
-            return true;
-    return false;
+    return m_likedIdSet.contains(songId);
 }
 
 void Store::notePlayed(const QVariantMap &track)

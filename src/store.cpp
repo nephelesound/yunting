@@ -13,6 +13,7 @@
 #include <QHash>
 #include <QNetworkInformation>
 #include <QSet>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -237,6 +238,321 @@ QString Store::personalKey() const
     return m_client->hasMusicU() ? QStringLiteral("screen:personal") : QStringLiteral("screen:personal:anon");
 }
 
+QString Store::personalSlotKey(const QString &slot) const
+{
+    return personalKey() + u':' + slot;
+}
+
+StoreTrackList::StoreTrackList(QVariantList tracks, QObject *parent)
+    : QAbstractListModel(parent), m_tracks(std::move(tracks))
+{
+}
+
+int StoreTrackList::count() const
+{
+    return m_filterWords.isEmpty() ? static_cast<int>(m_tracks.size())
+                                   : static_cast<int>(m_filteredIndices.size());
+}
+
+QString StoreTrackList::firstCover() const
+{
+    if (m_tracks.isEmpty())
+        return {};
+    return m_tracks.first().toMap().value(QStringLiteral("cover")).toString();
+}
+
+void StoreTrackList::setFilter(const QString &filter)
+{
+    if (m_filter == filter)
+        return;
+    m_filter = filter;
+    static const QRegularExpression ws(QStringLiteral("\\s+"));
+    const QStringList nextWords = filter.toLower().split(ws, Qt::SkipEmptyParts);
+    if (nextWords == m_filterWords) {
+        emit filterChanged();
+        return;
+    }
+    beginResetModel();
+    m_filterWords = nextWords;
+    rebuildFilterIndices();
+    endResetModel();
+    emit filterChanged();
+    emit countChanged();
+}
+
+int StoreTrackList::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : count();
+}
+
+QVariant StoreTrackList::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() < 0 || index.row() >= count())
+        return {};
+    if (role == PositionRole || role == Qt::DisplayRole)
+        return index.row();
+    return {};
+}
+
+QHash<int, QByteArray> StoreTrackList::roleNames() const
+{
+    return {{PositionRole, "position"}};
+}
+
+int StoreTrackList::rawIndexForRow(int row) const
+{
+    if (row < 0)
+        return -1;
+    if (m_filterWords.isEmpty())
+        return row < m_tracks.size() ? row : -1;
+    return row < m_filteredIndices.size() ? m_filteredIndices.at(row) : -1;
+}
+
+QVariantMap StoreTrackList::at(int row) const
+{
+    const int raw = rawIndexForRow(row);
+    if (raw >= 0)
+        return m_tracks.at(raw).toMap();
+    return {
+        {QStringLiteral("id"), 0.0},
+        {QStringLiteral("name"), QString{}},
+        {QStringLiteral("artist"), QString{}},
+        {QStringLiteral("dur"), 0.0},
+        {QStringLiteral("fee"), 0.0},
+        {QStringLiteral("cover"), QString{}},
+    };
+}
+
+int StoreTrackList::originalIndex(int row) const
+{
+    if (row < 0)
+        return row;
+    if (m_filterWords.isEmpty())
+        return row;
+    return row < m_filteredIndices.size() ? m_filteredIndices.at(row) : row;
+}
+
+int StoreTrackList::rowOfId(double songId) const
+{
+    if (songId <= 0)
+        return -1;
+    const int n = count();
+    for (int row = 0; row < n; ++row) {
+        const int raw = rawIndexForRow(row);
+        if (raw >= 0 && m_tracks.at(raw).toMap().value(QStringLiteral("id")).toDouble() == songId)
+            return row;
+    }
+    return -1;
+}
+
+QVariantList StoreTrackList::shownTracks() const
+{
+    if (m_filterWords.isEmpty())
+        return m_tracks;
+    QVariantList out;
+    out.reserve(m_filteredIndices.size());
+    for (int raw : m_filteredIndices)
+        out.append(m_tracks.at(raw));
+    return out;
+}
+
+void StoreTrackList::rebuildFilterIndices()
+{
+    m_filteredIndices.clear();
+    if (m_filterWords.isEmpty())
+        return;
+    const int n = static_cast<int>(m_tracks.size());
+    for (int i = 0; i < n; ++i) {
+        const QVariantMap t = m_tracks.at(i).toMap();
+        const QString name = t.value(QStringLiteral("name")).toString();
+        const QString alias = t.value(QStringLiteral("alias")).toString();
+        const QString artist = t.value(QStringLiteral("artist")).toString();
+        const QString album = t.value(QStringLiteral("album")).toString();
+        bool matches = true;
+        for (const QString &word : m_filterWords) {
+            if (!name.contains(word, Qt::CaseInsensitive)
+                && !alias.contains(word, Qt::CaseInsensitive)
+                && !artist.contains(word, Qt::CaseInsensitive)
+                && !album.contains(word, Qt::CaseInsensitive)) {
+                matches = false;
+                break;
+            }
+        }
+        if (matches)
+            m_filteredIndices.append(i);
+    }
+}
+
+void StoreTrackList::syncTracks(const QVariantList &nextTracks)
+{
+    const int oldFull = static_cast<int>(m_tracks.size());
+    const int newFull = static_cast<int>(nextTracks.size());
+    const QString oldCover = firstCover();
+
+    if (m_filterWords.isEmpty() && oldFull > 0 && newFull >= oldFull) {
+        bool prefix = true;
+        for (int i = 0; i < oldFull; ++i) {
+            if (m_tracks.at(i).toMap().value(QStringLiteral("id")).toDouble()
+                != nextTracks.at(i).toMap().value(QStringLiteral("id")).toDouble()) {
+                prefix = false;
+                break;
+            }
+        }
+        if (prefix) {
+            if (newFull > oldFull) {
+                beginInsertRows(QModelIndex(), oldFull, newFull - 1);
+                m_tracks = nextTracks;
+                endInsertRows();
+                emit fullCountChanged();
+                emit countChanged();
+                if (firstCover() != oldCover)
+                    emit firstCoverChanged();
+            } else {
+                m_tracks = nextTracks;
+                emit dataChanged(index(0), index(oldFull - 1));
+                if (firstCover() != oldCover)
+                    emit firstCoverChanged();
+            }
+            return;
+        }
+    }
+
+    beginResetModel();
+    m_tracks = nextTracks;
+    if (!m_filterWords.isEmpty())
+        rebuildFilterIndices();
+    endResetModel();
+    if (oldFull != newFull)
+        emit fullCountChanged();
+    emit countChanged();
+    if (firstCover() != oldCover)
+        emit firstCoverChanged();
+}
+
+QObject *Store::createIndexModel(QObject *parent)
+{
+    return new StoreIndexModel(parent ? parent : this);
+}
+
+static QVariantMap stripTracksToHeader(QVariantMap map)
+{
+    const QVariantList tracks = map.take(QStringLiteral("tracks")).toList();
+    map.insert(QStringLiteral("trackCount"), static_cast<int>(tracks.size()));
+    map.insert(QStringLiteral("firstCover"),
+               tracks.isEmpty() ? QString{} : tracks.first().toMap().value(QStringLiteral("cover")).toString());
+    return map;
+}
+
+QVariantMap Store::slotHeader(const QString &scope, const QString &slot) const
+{
+    const QVariant raw = (scope == QLatin1String("d") ? m_data : m_personal).value(slot);
+    if (!raw.isValid() || raw.isNull())
+        return {};
+    return stripTracksToHeader(raw.toMap());
+}
+
+QVariantMap Store::keyedHeader(const QString &scope, const QString &slot, const QString &id) const
+{
+    const QVariantMap all = (scope == QLatin1String("d") ? m_data : m_personal).value(slot).toMap();
+    if (!all.contains(id))
+        return {};
+    QVariantMap item = all.value(id).toMap();
+    const bool hasTracks = item.contains(QStringLiteral("tracks"));
+    QVariantMap out = stripTracksToHeader(std::move(item));
+    out.insert(QStringLiteral("hasTracks"), hasTracks);
+    return out;
+}
+
+QVariantList Store::tracksForKey(const QString &key) const
+{
+    if (key == QLatin1String("liked"))
+        return m_personal.value(QStringLiteral("liked")).toMap().value(QStringLiteral("tracks")).toList();
+    if (key == QLatin1String("daily"))
+        return m_personal.value(QStringLiteral("daily")).toMap().value(QStringLiteral("tracks")).toList();
+    if (key == QLatin1String("radar"))
+        return m_personal.value(QStringLiteral("radar")).toMap().value(QStringLiteral("tracks")).toList();
+    if (key == QLatin1String("similar"))
+        return m_personal.value(QStringLiteral("similar")).toMap().value(QStringLiteral("tracks")).toList();
+    if (key == QLatin1String("recent"))
+        return m_personal.value(QStringLiteral("recent")).toMap().value(QStringLiteral("tracks")).toList();
+    if (key == QLatin1String("cloud"))
+        return m_personal.value(QStringLiteral("cloud")).toMap().value(QStringLiteral("tracks")).toList();
+    if (key == QLatin1String("hot"))
+        return m_data.value(QStringLiteral("tracks")).toList();
+    if (key.startsWith(QLatin1String("playlist:"))) {
+        const QString id = key.mid(9);
+        return m_personal.value(QStringLiteral("playlistDetails")).toMap()
+            .value(id).toMap().value(QStringLiteral("tracks")).toList();
+    }
+    if (key.startsWith(QLatin1String("album:"))) {
+        const QString id = key.mid(6);
+        return m_data.value(QStringLiteral("album")).toMap()
+            .value(id).toMap().value(QStringLiteral("tracks")).toList();
+    }
+    if (key.startsWith(QLatin1String("dailyHistory:"))) {
+        const QString date = key.mid(13);
+        return m_personal.value(QStringLiteral("dailyHistory")).toMap()
+            .value(QStringLiteral("byDate")).toMap().value(date).toMap()
+            .value(QStringLiteral("tracks")).toList();
+    }
+    return {};
+}
+
+QVariantList Store::tracksSlice(const QString &key, int limit) const
+{
+    if (limit <= 0)
+        return {};
+    const QVariantList all = tracksForKey(key);
+    return all.size() <= limit ? all : all.mid(0, limit);
+}
+
+QObject *Store::createTrackList(const QString &key, QObject *parent)
+{
+    auto *list = new StoreTrackList(tracksForKey(key), parent ? parent : this);
+    m_trackLists.append(qMakePair(key, QPointer<StoreTrackList>(list)));
+    return list;
+}
+
+void Store::notifyTrackLists(const QString &slot, bool personalSide)
+{
+    for (qsizetype i = m_trackLists.size() - 1; i >= 0; --i) {
+        StoreTrackList *model = m_trackLists.at(i).second.data();
+        if (!model) {
+            m_trackLists.removeAt(i);
+            continue;
+        }
+        const QString &key = m_trackLists.at(i).first;
+        bool match = false;
+        if (personalSide) {
+            if (key == slot)
+                match = true;
+            else if (slot == QLatin1String("playlistDetails") && key.startsWith(QLatin1String("playlist:")))
+                match = true;
+            else if (slot == QLatin1String("dailyHistory") && key.startsWith(QLatin1String("dailyHistory:")))
+                match = true;
+        } else {
+            if (slot == QLatin1String("tracks") && key == QLatin1String("hot"))
+                match = true;
+            else if (slot == QLatin1String("album") && key.startsWith(QLatin1String("album:")))
+                match = true;
+        }
+        if (match)
+            model->syncTracks(tracksForKey(key));
+    }
+}
+
+void Store::notifyAllTrackLists()
+{
+    for (qsizetype i = m_trackLists.size() - 1; i >= 0; --i) {
+        StoreTrackList *model = m_trackLists.at(i).second.data();
+        if (!model) {
+            m_trackLists.removeAt(i);
+            continue;
+        }
+        model->syncTracks(tracksForKey(m_trackLists.at(i).first));
+    }
+}
+
 void Store::restoreScreen()
 {
     const auto overlay = [](QVariantMap &into, const QVariantMap &cached) {
@@ -247,7 +563,7 @@ void Store::restoreScreen()
     // 旧版把整个 m_data 写进 screen:data；只恢复首屏字段，别把历史搜索词带进内存
     static const QStringList screenKeys{QStringLiteral("toplists"), QStringLiteral("playlist"),
                                         QStringLiteral("tracks"), QStringLiteral("hotSearches")};
-    QVariantMap cachedData = m_cache.peek("screen:data").toMap();
+    QVariantMap cachedData = m_cache.peek(QStringLiteral("screen:data")).toMap();
     for (auto it = cachedData.begin(); it != cachedData.end();) {
         if (screenKeys.contains(it.key()))
             ++it;
@@ -255,25 +571,54 @@ void Store::restoreScreen()
             it = cachedData.erase(it);
     }
     overlay(m_data, cachedData);
+    for (const QString &key : screenKeys) {
+        const QVariant value = m_cache.peek(QStringLiteral("screen:data:") + key);
+        if (value.isValid())
+            m_data.insert(key, value);
+    }
+
     QVariantMap cachedPersonal = m_cache.peek(personalKey()).toMap();
     // 0.6.31 及更早的快照带着歌单详情：恢复它们会让歌单页拿着旧曲目不再取，也绕过 putKeyed 的上限
     cachedPersonal.remove(QStringLiteral("playlistDetails"));
-    const double cachedUid = cachedPersonal.value("account").toMap().value("id").toDouble();
+    const double cachedUid = cachedPersonal.value(QStringLiteral("account")).toMap().value(QStringLiteral("id")).toDouble();
     // 登录态下个人快照可能属于上一个账号（例如换了 cookie 启动）：宁可不显示，也不串号。
     // 没有 UID 的旧缓存或匿名快照照常恢复。
     if (!m_client->hasMusicU() || m_accountUid <= 0 || cachedUid <= 0 || cachedUid == m_accountUid)
         overlay(m_personal, cachedPersonal);
+
+    const QVariant slotAccount = m_cache.peek(personalSlotKey(QStringLiteral("account")));
+    const double slotUid = slotAccount.toMap().value(QStringLiteral("id")).toDouble();
+    if (!m_client->hasMusicU() || m_accountUid <= 0 || slotUid <= 0 || slotUid == m_accountUid) {
+        for (auto it = m_personal.begin(); it != m_personal.end(); ++it) {
+            if (it.key() == QLatin1String("playlistDetails"))
+                continue;
+            const QVariant value = m_cache.peek(personalSlotKey(it.key()));
+            if (value.isValid())
+                it.value() = value;
+        }
+    }
+    syncLikedIdsCache();
+    syncLikedCountCache();
 }
 
 void Store::put(const char *key, const QVariant &value, bool personalSide)
 {
+    const QString slot = QLatin1String(key);
     if (personalSide) {
-        m_personal.insert(QLatin1String(key), value);
-        persistPersonal();
+        m_personal.insert(slot, value);
+        if (slot == QLatin1String("likedIds"))
+            syncLikedIdsCache();
+        else if (slot == QLatin1String("liked"))
+            syncLikedCountCache();
+        persistPersonalSlot(slot, value);
+        notifyTrackLists(slot, true);
+        emit personalSlotChanged(slot);
         emit personalChanged();
     } else {
-        m_data.insert(QLatin1String(key), value);
-        persistScreenData();
+        m_data.insert(slot, value);
+        persistScreenSlot(slot, value);
+        notifyTrackLists(slot, false);
+        emit dataSlotChanged(slot);
         emit dataChanged();
     }
 }
@@ -319,23 +664,19 @@ void Store::putPage(const char *key, QVariantMap page, bool append, bool persona
 }
 
 // 首屏快照只留首屏字段。搜索词、评论、歌手/专辑/MV 详情都在别的 key 里，
-// 混进 screen:data 会绕过「搜索词不落盘」。
-void Store::persistScreenData()
+// 混进 screen:data 会绕过「搜索词不落盘」。按槽分别落盘，改动单个槽不重序列化整包数据。
+void Store::persistScreenSlot(const QString &slot, const QVariant &value)
 {
-    QVariantMap screen;
-    for (const char *key : {"toplists", "playlist", "tracks", "hotSearches"}) {
-        const QString name = QLatin1String(key);
-        if (m_data.contains(name))
-            screen.insert(name, m_data.value(name));
-    }
-    m_cache.remember(QStringLiteral("screen:data"), screen);
+    if (slot == QLatin1String("toplists") || slot == QLatin1String("playlist")
+        || slot == QLatin1String("tracks") || slot == QLatin1String("hotSearches"))
+        m_cache.remember(QStringLiteral("screen:data:") + slot, value);
 }
 
-void Store::persistPersonal()
+void Store::persistPersonalSlot(const QString &slot, const QVariant &value)
 {
-    QVariantMap screen = m_personal;
-    screen.remove(QStringLiteral("playlistDetails"));
-    m_cache.remember(personalKey(), screen);
+    if (slot == QLatin1String("playlistDetails"))
+        return;
+    m_cache.remember(personalSlotKey(slot), value);
 }
 
 void Store::refresh()
@@ -403,7 +744,18 @@ void Store::resetPersonal()
     m_cloudComplete = false;
     m_keyedOrder.remove(QStringLiteral("playlistDetails"));
     m_personal = m_emptyPersonal;
-    persistPersonal();
+    m_likedIdSet.clear();
+    ++m_likedVersion;
+    emit likedVersionChanged();
+    if (m_likedCount != 0) {
+        m_likedCount = 0;
+        emit likedCountChanged();
+    }
+    for (auto it = m_personal.cbegin(); it != m_personal.cend(); ++it) {
+        persistPersonalSlot(it.key(), it.value());
+        emit personalSlotChanged(it.key());
+    }
+    notifyAllTrackLists();
     emit personalChanged();
 }
 
