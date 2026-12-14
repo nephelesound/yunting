@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.49" date="2026-12-14">
+      <description>
+        <p>Song and playlist comments, the playback queue, filtered tracks and cover grids scroll more smoothly. Expanded replies stay open when you load more replies.</p>
+        <p xml:lang="zh_CN">歌曲和歌单评论、播放队列、筛选后的曲目列表和封面网格滚动更流畅。加载更多回复时，已经展开的长回复会保持展开。</p>
+      </description>
+    </release>
     <release version="0.6.48" date="2026-12-08">
       <description>
         <p>While playing your liked songs, the play mode button in the player bar gains a Heartbeat mode step, as in the official client: the current song keeps playing and the rest of the queue becomes recommendations that start from it. Click again to return to your liked songs.</p>
