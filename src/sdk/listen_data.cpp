@@ -46,15 +46,17 @@ Result<ListenRank> parseListenRank(const QJsonObject &root)
     const QString dataPath = QStringLiteral("listenRank.data"), endpoint = QString::fromLatin1(RankPath);
     const auto data = readDataObject(root, QStringLiteral("listenRank"), RankPath);
     if (!data) return Result<ListenRank>::failure(data.error);
-    return parsePagedObject<ListenRank, ListenRankSong>(*data.value, "songItems", dataPath, RankPath,
-        [](JsonReader &r, ListenRank &rk) {
-            rk.startTime = r.integer("startTime"); rk.endTime = r.integer("endTime"); rk.songCount = r.integer("songCount");
-        }, [&endpoint](const QJsonObject &row, const QString &itemPath) -> Result<ListenRankSong> {
-            JsonReader r(row, itemPath);
-            ListenRankSong song{r.integer("songId"), r.string("songName"), r.string("albumName"),
-                                r.string("picUrl"), r.integer("playCount"), {}};
-            const QJsonArray artistRows = r.array("artists");
-            if (!r.ok()) return parseFailure<ListenRankSong>(endpoint, r);
+    JsonReader r(*data.value, dataPath);
+    ListenRank rk{r.integer("startTime"), r.integer("endTime"), r.integer("songCount"), {}};
+    const QJsonArray songRows = r.array("songItems");
+    if (!r.ok()) return parseFailure<ListenRank>(endpoint, r);
+    auto parsed = parseObjectArray<ListenRankSong>(songRows, fieldPath(dataPath, "songItems"), endpoint,
+        [&endpoint](const QJsonObject &row, const QString &itemPath) -> Result<ListenRankSong> {
+            JsonReader sr(row, itemPath);
+            ListenRankSong song{sr.integer("songId"), sr.string("songName"), sr.string("albumName"),
+                                sr.string("picUrl"), sr.integer("playCount"), {}};
+            const QJsonArray artistRows = sr.array("artists");
+            if (!sr.ok()) return parseFailure<ListenRankSong>(endpoint, sr);
             auto artists = parseObjectArray<ListenRankArtist>(artistRows, fieldPath(itemPath, "artists"), endpoint,
                 [&endpoint](const QJsonObject &a, const QString &artistPath) {
                     JsonReader ar(a, artistPath);
@@ -65,6 +67,9 @@ Result<ListenRank> parseListenRank(const QJsonObject &root)
             song.artists = std::move(*artists.value);
             return Result<ListenRankSong>::success(std::move(song));
         });
+    if (!parsed) return Result<ListenRank>::failure(std::move(parsed.error));
+    rk.items = std::move(*parsed.value);
+    return Result<ListenRank>::success(std::move(rk));
 }
 
 } // namespace ncm::sdk

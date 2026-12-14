@@ -28,12 +28,12 @@ Result<SocialUser> userFrom(const QJsonObject &object, const QString &path, cons
 
 Result<FollowPage> parseFollowPage(const QJsonObject &root, const char *listKey, const char *endpoint, const QString &rootPath)
 {
-    const auto arr = requireArray(root, listKey, rootPath, endpoint);
-    if (!arr) return Result<FollowPage>::failure(arr.error);
     JsonReader r(root, rootPath);
+    const QJsonArray rows = r.array(listKey);
+    if (!r.ok()) return parseFailure<FollowPage>(endpoint, r, fieldPath(rootPath, listKey));
     const bool more = r.boolean("more");
     if (!r.ok()) return parseFailure<FollowPage>(endpoint, r, fieldPath(rootPath, "more"));
-    auto users = parseObjectArray<SocialUser>(*arr.value, fieldPath(rootPath, listKey), QString::fromLatin1(endpoint),
+    auto users = parseObjectArray<SocialUser>(rows, fieldPath(rootPath, listKey), QString::fromLatin1(endpoint),
         [endpoint](const QJsonObject &obj, const QString &itemPath) { return userFrom(obj, itemPath, endpoint); });
     return users ? Result<FollowPage>::success({std::move(*users.value), more}) : Result<FollowPage>::failure(users.error);
 }
