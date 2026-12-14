@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.50" date="2026-12-14">
+      <description>
+        <p>Large track lists now expose visible rows on demand through C++ models, per-slot QML bindings replace full-store updates, and query caching uses a binary format, drastically reducing memory usage and eliminating UI stalls on large playlists.</p>
+        <p xml:lang="zh_CN">大曲目列表改用 C++ 模型按需暴露可见行并完成筛选，界面绑定与缓存改为按槽增量和二进制格式，显著降低内存占用并消除大歌单下的操作和切页卡顿。</p>
+      </description>
+    </release>
     <release version="0.6.49" date="2026-12-14">
       <description>
         <p>Song and playlist comments, the playback queue, filtered tracks and cover grids scroll more smoothly. Expanded replies stay open when you load more replies.</p>
