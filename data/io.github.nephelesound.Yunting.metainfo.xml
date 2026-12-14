@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.52" date="2026-12-14">
+      <description>
+        <p>Fixed listen rank and follow page parsers treating missing optional list fields as parse errors under hardened C++ standard library assertions.</p>
+        <p xml:lang="zh_CN">修复听歌排行与关注列表解析器在缺失可选数组字段时误判失败、触发标准库断言中止的问题。</p>
+      </description>
+    </release>
     <release version="0.6.51" date="2026-12-14">
       <description>
         <p>Unified Store catalog routing and shared AppListView/AppGridView scrolling primitives reduce code size by half while keeping full functionality and smoothing remaining list scroll stalls.</p>

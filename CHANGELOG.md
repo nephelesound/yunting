@@ -2,6 +2,11 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.6.52] - 2026-12-14
+
+### 修复
+- 修复 `parseListenRank` 与 `parseFollowPage` 在缺失可选数组字段时被错误判定为解析失败（在启用 `_GLIBCXX_ASSERTIONS` 的构建中触发断言中止）的问题。
+
 ## [0.6.51] - 2026-12-14
 
 ### 优化
