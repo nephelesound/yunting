@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.51" date="2026-12-14">
+      <description>
+        <p>Unified Store catalog routing and shared AppListView/AppGridView scrolling primitives reduce code size by half while keeping full functionality and smoothing remaining list scroll stalls.</p>
+        <p xml:lang="zh_CN">统一 Store 请求路由并共享 AppListView/AppGridView 滚动复用视图，显著精简代码体积并缓解部分长列表滚动卡顿。</p>
+      </description>
+    </release>
     <release version="0.6.50" date="2026-12-14">
       <description>
         <p>Large track lists now expose visible rows on demand through C++ models, per-slot QML bindings replace full-store updates, and query caching uses a binary format, drastically reducing memory usage and eliminating UI stalls on large playlists.</p>
