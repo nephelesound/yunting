@@ -17,27 +17,11 @@ namespace {
 LinkKind kindFromName(const QString &name)
 {
     const QString lowered = name.trimmed().toLower();
-    if (lowered == QLatin1String("song"))
-        return LinkKind::Song;
-    if (lowered == QLatin1String("playlist"))
-        return LinkKind::Playlist;
-    if (lowered == QLatin1String("album"))
-        return LinkKind::Album;
-    if (lowered == QLatin1String("artist"))
-        return LinkKind::Artist;
-    if (lowered == QLatin1String("user"))
-        return LinkKind::User;
-    if (lowered == QLatin1String("mv"))
-        return LinkKind::Mv;
+    for (const auto &[k, kind] : std::initializer_list<std::pair<const char *, LinkKind>>{
+             {"song", LinkKind::Song}, {"playlist", LinkKind::Playlist}, {"album", LinkKind::Album},
+             {"artist", LinkKind::Artist}, {"user", LinkKind::User}, {"mv", LinkKind::Mv}})
+        if (lowered == QLatin1String(k)) return kind;
     return LinkKind::None;
-}
-
-OpenLink makeLink(LinkKind kind, qint64 id)
-{
-    OpenLink link;
-    link.kind = kind;
-    link.id = id;
-    return link;
 }
 
 bool positiveId(const QString &text, qint64 &id)
@@ -47,15 +31,11 @@ bool positiveId(const QString &text, qint64 &id)
     return ok && id > 0;
 }
 
-// "/m/artist/home" 里的 m 是移动端前缀；取路径中第一个已知类型。
 LinkKind kindFromSegments(const QStringList &segments)
 {
-    for (const QString &segment : segments) {
-        if (segment.compare(QLatin1String("m"), Qt::CaseInsensitive) == 0)
-            continue;
-        const LinkKind kind = kindFromName(segment);
-        if (kind != LinkKind::None)
-            return kind;
+    for (const QString &s : segments) {
+        if (s.compare(QLatin1String("m"), Qt::CaseInsensitive) == 0) continue;
+        if (const LinkKind kind = kindFromName(s); kind != LinkKind::None) return kind;
     }
     return LinkKind::None;
 }
@@ -63,123 +43,72 @@ LinkKind kindFromSegments(const QStringList &segments)
 bool idFromQuery(const QString &query, qint64 &id)
 {
     const QUrlQuery parsed(query);
-    return parsed.hasQueryItem(QStringLiteral("id"))
-        && positiveId(parsed.queryItemValue(QStringLiteral("id")), id);
+    return parsed.hasQueryItem(QStringLiteral("id")) && positiveId(parsed.queryItemValue(QStringLiteral("id")), id);
 }
 
-// base64 的 JSON 对象：URL 安全与标准两种字母表都认（先统一成标准的），缺的 = 不要紧。
 std::optional<QJsonObject> base64Json(QString payload)
 {
     payload.replace(u'-', u'+').replace(u'_', u'/');
     const auto decoded = QByteArray::fromBase64Encoding(payload.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
-    if (!decoded)
-        return std::nullopt;
+    if (!decoded) return std::nullopt;
     QJsonParseError error;
-    const QJsonDocument document = QJsonDocument::fromJson(*decoded, &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject())
-        return std::nullopt;
-    return document.object();
+    const QJsonDocument doc = QJsonDocument::fromJson(*decoded, &error);
+    return (error.error == QJsonParseError::NoError && doc.isObject()) ? std::optional(doc.object()) : std::nullopt;
 }
 
-// orpheus://<base64(JSON)>：先还原百分号编码。末尾的 / 可能是浏览器补的，也可能就是标准 base64 的最后一个字：
-// 原样解不开再去掉它试一次
 OpenLink parseOrpheusPayload(const QString &text)
 {
     const QString prefix = QStringLiteral("orpheus://");
-    if (!text.startsWith(prefix, Qt::CaseInsensitive))
-        return {};
-
+    if (!text.startsWith(prefix, Qt::CaseInsensitive)) return {};
     const QString payload = QUrl::fromPercentEncoding(text.mid(prefix.size()).toUtf8());
     auto parsed = base64Json(payload);
-    if (!parsed && payload.endsWith(u'/'))
-        parsed = base64Json(payload.chopped(1));
-    if (!parsed)
-        return {};
+    if (!parsed && payload.endsWith(u'/')) parsed = base64Json(payload.chopped(1));
+    if (!parsed) return {};
 
-    const QJsonObject object = *parsed;
-    const LinkKind kind = kindFromName(object.value(QStringLiteral("type")).toString());
-    if (kind == LinkKind::None)
-        return {};
-
-    const QJsonValue idValue = object.value(QStringLiteral("id"));
+    const LinkKind kind = kindFromName(parsed->value(QStringLiteral("type")).toString());
+    if (kind == LinkKind::None) return {};
+    const QJsonValue idVal = parsed->value(QStringLiteral("id"));
     qint64 id = 0;
-    if (idValue.isString()) {
-        if (!positiveId(idValue.toString(), id))
-            return {};
-    } else if (idValue.isDouble()) {
-        id = idValue.toInteger();
-        if (id <= 0)
-            return {};
-    } else {
+    if (idVal.isString() ? !positiveId(idVal.toString(), id) : (!idVal.isDouble() || (id = idVal.toInteger()) <= 0))
         return {};
-    }
-    return makeLink(kind, id);
+    return {kind, id};
 }
 
-// orpheus://nm/artist/home?id=228547&type=artist：客户端内部的路径式链接。
 OpenLink parseOrpheusPath(const QString &text)
 {
     const QString prefix = QStringLiteral("orpheus://nm/");
-    if (!text.startsWith(prefix, Qt::CaseInsensitive))
-        return {};
-
+    if (!text.startsWith(prefix, Qt::CaseInsensitive)) return {};
     const QString body = text.mid(prefix.size());
-    const qsizetype question = body.indexOf(u'?');
-    const QString path = question < 0 ? body : body.left(question);
-    const QString query = question < 0 ? QString() : body.mid(question + 1);
-
-    const LinkKind kind = kindFromSegments(path.split(u'/', Qt::SkipEmptyParts));
+    const qsizetype q = body.indexOf(u'?');
+    const LinkKind kind = kindFromSegments((q < 0 ? body : body.left(q)).split(u'/', Qt::SkipEmptyParts));
     qint64 id = 0;
-    if (kind == LinkKind::None || !idFromQuery(query, id))
-        return {};
-    return makeLink(kind, id);
+    return (kind != LinkKind::None && idFromQuery(q < 0 ? QString() : body.mid(q + 1), id)) ? OpenLink{kind, id} : OpenLink{};
 }
 
-bool neteaseHost(const QString &host)
-{
-    const QString lowered = host.toLower();
-    return lowered == QLatin1String("music.163.com")
-        || lowered == QLatin1String("www.music.163.com")
-        || lowered == QLatin1String("y.music.163.com");
-}
-
-// 分享链接：网页路径或 #/ 片段里的路径，id 在主查询或片段查询里。
 OpenLink parseShareUrl(const QString &text)
 {
     const QUrl url(text);
-    if (!url.isValid())
+    const QString scheme = url.scheme().toLower(), host = url.host().toLower();
+    if (!url.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https"))
+        || (host != QLatin1String("music.163.com") && host != QLatin1String("www.music.163.com") && host != QLatin1String("y.music.163.com")))
         return {};
-    const QString scheme = url.scheme().toLower();
-    if (scheme != QLatin1String("http") && scheme != QLatin1String("https"))
-        return {};
-    if (!neteaseHost(url.host()))
-        return {};
-
-    // 先看正常的路径与查询；解不出再看 #/ 片段里的（旧版网页把路由放在片段里）。
-    // 顺序不能反：song?id=1#comments 这类片段只是页内锚点
-    const auto linkFrom = [](const QString &path, const QString &query) {
+    const auto linkFrom = [](const QString &path, const QString &query) -> OpenLink {
         const LinkKind kind = kindFromSegments(path.split(u'/', Qt::SkipEmptyParts));
         qint64 id = 0;
-        return kind != LinkKind::None && idFromQuery(query, id) ? makeLink(kind, id) : OpenLink{};
+        return (kind != LinkKind::None && idFromQuery(query, id)) ? OpenLink{kind, id} : OpenLink{};
     };
-    if (const OpenLink link = linkFrom(url.path(), url.query()); link.valid())
-        return link;
-    const QString fragment = url.fragment();
-    const qsizetype question = fragment.indexOf(u'?');
-    return question < 0 ? OpenLink{} : linkFrom(fragment.left(question), fragment.mid(question + 1));
+    if (const OpenLink link = linkFrom(url.path(), url.query()); link.valid()) return link;
+    const QString frag = url.fragment();
+    const qsizetype q = frag.indexOf(u'?');
+    return q < 0 ? OpenLink{} : linkFrom(frag.left(q), frag.mid(q + 1));
 }
 
 } // namespace
 
 OpenLink parseOpenLink(const QString &text)
 {
-    if (text.startsWith(QStringLiteral("orpheus://"), Qt::CaseInsensitive)) {
-        // 路径式链接先认；它不是 base64（"nm/" 不会出现在 JSON 的 base64 开头）。
-        if (text.startsWith(QStringLiteral("orpheus://nm/"), Qt::CaseInsensitive))
-            return parseOrpheusPath(text);
-        return parseOrpheusPayload(text);
-    }
-    return parseShareUrl(text);
+    if (!text.startsWith(QStringLiteral("orpheus://"), Qt::CaseInsensitive)) return parseShareUrl(text);
+    return text.startsWith(QStringLiteral("orpheus://nm/"), Qt::CaseInsensitive) ? parseOrpheusPath(text) : parseOrpheusPayload(text);
 }
 
 FoundLink findLink(const QString &text)

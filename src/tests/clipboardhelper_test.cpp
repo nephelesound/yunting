@@ -10,28 +10,17 @@
 class ClipboardHelperTest : public QObject {
     Q_OBJECT
 private slots:
-    void copiesTextToTheSystemClipboard()
-    {
-        ClipboardHelper helper;
-        QVERIFY(helper.copy(QStringLiteral("云听 clip test")));
-        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("云听 clip test"));
-    }
-
-    void refusesEmptyText()
+    void copiesTextAndImages()
     {
         ClipboardHelper helper;
         QVERIFY(!helper.copy(QString()));
-    }
+        QVERIFY(helper.copy(QStringLiteral("云听 clip test")));
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("云听 clip test"));
 
-    void copiesAnImageFileToTheSystemClipboard()
-    {
         QTemporaryDir dir;
         const QString path = dir.filePath(QStringLiteral("card.png"));
-        QImage image(4, 3, QImage::Format_RGB32);
-        image.fill(Qt::red);
-        QVERIFY(image.save(path));
-        ClipboardHelper helper;
-        QVERIFY(helper.copyImage(path));
+        QImage image(4, 3, QImage::Format_RGB32); image.fill(Qt::red);
+        QVERIFY(image.save(path) && helper.copyImage(path));
         QCOMPARE(QGuiApplication::clipboard()->image().size(), QSize(4, 3));
         QVERIFY(!helper.copyImage(dir.filePath(QStringLiteral("missing.png"))));
     }

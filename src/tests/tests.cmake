@@ -105,32 +105,12 @@ add_test(NAME cookievault COMMAND cookievault_test)
 
 # Store 的缓存/写操作行为：本地假接口，不碰外网
 qt_add_executable(store_test tests/store_test.cpp
-    store.h store.cpp store_like.cpp store_playlist.cpp store_account.cpp store_follow.cpp store_comment.cpp store_user.cpp store_inbox.cpp store_stats.cpp store_notify.cpp store_social.cpp store_user_events.cpp store_library.cpp store_resource.cpp store_comment_extra.cpp store_lyrics_new.cpp store_on_demand.cpp store_discovery.cpp store_wiki.cpp store_cloud.cpp
+    ${YUNTING_STORE_SOURCES}
+    ${YUNTING_SDK_SOURCES}
     clouduploader.h clouduploader.cpp
-    sdk/sdk_json.h sdk/sdk_json.cpp sdk/service.h sdk/service.cpp
-    sdk/library.h sdk/library.cpp sdk/notification.h sdk/notification.cpp
-    sdk/social.h sdk/social.cpp sdk/dynamic_cover.h sdk/dynamic_cover.cpp
-    sdk/song_wiki.h sdk/song_wiki.cpp sdk/song_wiki_service.h sdk/song_wiki_service.cpp
-    sdk/discovery.h sdk/discovery.cpp
-    sdk/radio.h sdk/radio.cpp
-    sdk/feed.h sdk/feed.cpp
-    sdk/search_suggest.h sdk/search_suggest.cpp
-    sdk/notify.h sdk/notify.cpp
-    sdk/search_default.h sdk/search_default.cpp
-    sdk/pendant.h sdk/pendant.cpp
-    sdk/friend_listening.h sdk/friend_listening.cpp
-    sdk/lyrics.h sdk/lyrics.cpp
-    sdk/user_social.h sdk/user_social.cpp
-    sdk/user_vip.h sdk/user_vip.cpp
-    sdk/comment.h sdk/comment.cpp
-    sdk/search_people.h sdk/search_people.cpp
-    sdk/mv_page.h sdk/mv_page.cpp
-    sdk/account_feed.h sdk/account_feed.cpp
-    sdk/listen_data.h sdk/listen_data.cpp
     session.h session.cpp
     querycache.h querycache.cpp
     ncmclient.h ncmclient.cpp traffic.h traffic.cpp cookievault.h cookievault.cpp
-    sdk/track.h sdk/track.cpp sdk/track_service.h sdk/track_service.cpp
     link_parser.h link_parser.cpp
     normalize.h normalize.cpp json_util.h crypto.h crypto.cpp perf.h perf.cpp)
 target_include_directories(store_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

@@ -13,164 +13,75 @@
 
 namespace ncm::sdk {
 namespace {
+constexpr auto TimelinePath = "videotimeline/get", DetailPath = "cloudvideo/v1/video/detail", PlayUrlPath = "cloudvideo/playurl";
 
-// weapi-relative paths: NcmClient::postWeapi prefixes "weapi/".
-constexpr auto TimelinePath = "videotimeline/get";
-constexpr auto DetailPath = "cloudvideo/v1/video/detail";
-constexpr auto PlayUrlPath = "cloudvideo/playurl";
-
-Result<VideoPlayUrl> playUrlFrom(const QJsonObject &object, const QString &path,
-                                 const char *endpoint)
+Result<VideoPlayUrl> playUrlFrom(const QJsonObject &obj, const QString &path, const char *ep)
 {
-    JsonReader reader(object, path);
-    VideoPlayUrl out;
-    out.vid = reader.string("id");
-    out.url = reader.string("url");
-    out.size = reader.integer("size");
-    out.validityTime = reader.integer("validityTime");
-    out.needPay = reader.boolean("needPay");
-    out.resolution = static_cast<int>(reader.integer("r"));
-    if (!reader.ok())
-        return Result<VideoPlayUrl>::failure(
-            endpointError(ErrorKind::Parse, endpoint, reader.error(), path));
-    return Result<VideoPlayUrl>::success(out);
+    JsonReader r(obj, path);
+    VideoPlayUrl out{r.string("id"), r.string("url"), r.integer("size"), r.integer("validityTime"), r.boolean("needPay"), int(r.integer("r"))};
+    return r.ok() ? Result<VideoPlayUrl>::success(out) : parseFailure<VideoPlayUrl>(ep, r, path);
 }
 
-Result<Video> videoFrom(const QJsonObject &object, const QString &path, const char *endpoint)
+Result<Video> videoFrom(const QJsonObject &obj, const QString &path, const char *ep)
 {
-    JsonReader reader(object, path);
+    JsonReader r(obj, path);
     Video out;
-    out.vid = reader.string("vid");
-    out.title = reader.string("title");
-    out.description = reader.string("description");
-    out.cover = reader.string("coverUrl");
-    out.threadId = reader.string("threadId");
-    out.duration = reader.integer("durationms") / 1000;
-    out.previewDuration = reader.integer("previewDurationms") / 1000;
-    out.publishTime = reader.integer("publishTime");
-    out.playCount = reader.integer("playTime");
-    out.praisedCount = reader.integer("praisedCount");
-    out.commentCount = reader.integer("commentCount");
-    out.shareCount = reader.integer("shareCount");
-    out.subscribeCount = reader.integer("subscribeCount");
-    out.praised = reader.boolean("praised");
-    out.subscribed = reader.boolean("subscribed");
-    out.hasRelatedGameAd = reader.boolean("hasRelatedGameAd");
-    out.authType = static_cast<int>(reader.integer("authType"));
-    out.width = static_cast<int>(reader.integer("width"));
-    out.height = static_cast<int>(reader.integer("height"));
-    out.previewUrl = reader.string("previewUrl");
+    out.vid = r.string("vid"); out.title = r.string("title"); out.description = r.string("description");
+    out.cover = r.string("coverUrl"); out.threadId = r.string("threadId");
+    out.duration = r.integer("durationms") / 1000; out.previewDuration = r.integer("previewDurationms") / 1000;
+    out.publishTime = r.integer("publishTime"); out.playCount = r.integer("playTime");
+    out.praisedCount = r.integer("praisedCount"); out.commentCount = r.integer("commentCount");
+    out.shareCount = r.integer("shareCount"); out.subscribeCount = r.integer("subscribeCount");
+    out.praised = r.boolean("praised"); out.subscribed = r.boolean("subscribed"); out.hasRelatedGameAd = r.boolean("hasRelatedGameAd");
+    out.authType = int(r.integer("authType")); out.width = int(r.integer("width")); out.height = int(r.integer("height")); out.previewUrl = r.string("previewUrl");
+    const QJsonObject creator = r.object("creator"), urlInfo = r.object("urlInfo");
+    const QJsonArray groupValues = r.array("videoGroup"), resolutionValues = r.array("resolutions");
+    if (!r.ok()) return parseFailure<Video>(ep, r, path);
 
-    const QJsonObject creator = reader.object("creator");
-    const QJsonObject urlInfo = reader.object("urlInfo");
-    const QJsonArray groupValues = reader.array("videoGroup");
-    const QJsonArray resolutionValues = reader.array("resolutions");
-    if (!reader.ok())
-        return Result<Video>::failure(
-            endpointError(ErrorKind::Parse, endpoint, reader.error(), path));
+    const QString creatorPath = fieldPath(path, "creator");
+    JsonReader cr(creator, creatorPath);
+    out.creator = {cr.integer("userId"), cr.string("nickname"), cr.string("avatarUrl"), cr.string("signature")};
+    if (!cr.ok()) return parseFailure<Video>(ep, cr, creatorPath);
 
-    JsonReader creatorReader(creator, path + QStringLiteral(".creator"));
-    out.creator.userId = creatorReader.integer("userId");
-    out.creator.nickname = creatorReader.string("nickname");
-    out.creator.avatarUrl = creatorReader.string("avatarUrl");
-    out.creator.signature = creatorReader.string("signature");
-    if (!creatorReader.ok())
-        return Result<Video>::failure(
-            endpointError(ErrorKind::Parse, endpoint, creatorReader.error(),
-                          path + QStringLiteral(".creator")));
+    auto groups = parseObjectArray<VideoGroup>(groupValues, fieldPath(path, "videoGroup"), QString::fromLatin1(ep),
+        [ep](const QJsonObject &o, const QString &p) { JsonReader gr(o, p); VideoGroup g{gr.integer("id"), gr.string("name")}; return gr.ok() ? Result<VideoGroup>::success(g) : parseFailure<VideoGroup>(ep, gr, p); });
+    if (!groups) return Result<Video>::failure(groups.error);
+    out.groups = std::move(*groups.value);
 
-    for (qsizetype i = 0; i < groupValues.size(); ++i) {
-        const QString groupPath = path + QStringLiteral(".videoGroup[%1]").arg(i);
-        const QJsonValue value = groupValues.at(i);
-        if (!value.isObject())
-            return Result<Video>::failure(
-                endpointError(ErrorKind::Parse, endpoint,
-                              groupPath + QStringLiteral(": expected object"), groupPath));
-        JsonReader groupReader(value.toObject(), groupPath);
-        VideoGroup group;
-        group.id = groupReader.integer("id");
-        group.name = groupReader.string("name");
-        if (!groupReader.ok())
-            return Result<Video>::failure(
-                endpointError(ErrorKind::Parse, endpoint, groupReader.error(), groupPath));
-        out.groups.append(group);
-    }
-
-    for (qsizetype i = 0; i < resolutionValues.size(); ++i) {
-        const QString resolutionPath = path + QStringLiteral(".resolutions[%1]").arg(i);
-        const QJsonValue value = resolutionValues.at(i);
-        if (!value.isObject())
-            return Result<Video>::failure(
-                endpointError(ErrorKind::Parse, endpoint,
-                              resolutionPath + QStringLiteral(": expected object"), resolutionPath));
-        JsonReader resolutionReader(value.toObject(), resolutionPath);
-        VideoResolution resolution;
-        resolution.resolution = static_cast<int>(resolutionReader.integer("resolution"));
-        resolution.size = resolutionReader.integer("size");
-        if (!resolutionReader.ok())
-            return Result<Video>::failure(
-                endpointError(ErrorKind::Parse, endpoint, resolutionReader.error(),
-                              resolutionPath));
-        out.resolutions.append(resolution);
-    }
+    auto res = parseObjectArray<VideoResolution>(resolutionValues, fieldPath(path, "resolutions"), QString::fromLatin1(ep),
+        [ep](const QJsonObject &o, const QString &p) { JsonReader rr(o, p); VideoResolution vr{int(rr.integer("resolution")), rr.integer("size")}; return rr.ok() ? Result<VideoResolution>::success(vr) : parseFailure<VideoResolution>(ep, rr, p); });
+    if (!res) return Result<Video>::failure(res.error);
+    out.resolutions = std::move(*res.value);
 
     if (!urlInfo.isEmpty()) {
-        const auto parsed = playUrlFrom(urlInfo, path + QStringLiteral(".urlInfo"), endpoint);
-        if (!parsed)
-            return Result<Video>::failure(parsed.error);
+        const auto parsed = playUrlFrom(urlInfo, fieldPath(path, "urlInfo"), ep);
+        if (!parsed) return Result<Video>::failure(parsed.error);
         out.urlInfo = *parsed.value;
     }
-
     return Result<Video>::success(out);
 }
-
 } // namespace
 
 Result<VideoTimelinePage> parseRecommendedVideos(const QJsonObject &root)
 {
-    JsonReader reader(root, QStringLiteral("video.timeline"));
-    const QJsonArray items = reader.array("datas");
-    if (!reader.ok())
-        return Result<VideoTimelinePage>::failure(
-            endpointError(ErrorKind::Parse, TimelinePath, reader.error(),
-                          QStringLiteral("video.timeline.datas")));
-    if (!reader.has("datas"))
-        return Result<VideoTimelinePage>::failure(
-            endpointError(ErrorKind::Parse, TimelinePath,
-                          QStringLiteral("video.timeline.datas: missing array"),
-                          QStringLiteral("video.timeline.datas")));
+    const QString rootPath = QStringLiteral("video.timeline");
+    const auto items = requireArray(root, "datas", rootPath, TimelinePath);
+    if (!items) return Result<VideoTimelinePage>::failure(items.error);
+    JsonReader reader(root, rootPath); VideoTimelinePage page; page.more = reader.boolean("hasmore");
+    if (!reader.ok()) return parseFailure<VideoTimelinePage>(TimelinePath, reader, fieldPath(rootPath, "hasmore"));
 
-    VideoTimelinePage page;
-    page.more = reader.boolean("hasmore");
-    if (!reader.ok())
-        return Result<VideoTimelinePage>::failure(
-            endpointError(ErrorKind::Parse, TimelinePath, reader.error(),
-                          QStringLiteral("video.timeline.hasmore")));
-
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        const QString itemPath = QStringLiteral("video.timeline.datas[%1]").arg(i);
-        if (!items.at(i).isObject())
-            return Result<VideoTimelinePage>::failure(
-                endpointError(ErrorKind::Parse, TimelinePath,
-                              itemPath + QStringLiteral(": expected object"), itemPath));
-        JsonReader item(items.at(i).toObject(), itemPath);
+    for (qsizetype i = 0; i < items.value->size(); ++i) {
+        const QString itemPath = indexedPath(fieldPath(rootPath, "datas"), i);
+        if (!items.value->at(i).isObject()) return itemTypeFailure<VideoTimelinePage>(TimelinePath, itemPath);
+        JsonReader item(items.value->at(i).toObject(), itemPath);
         const QJsonObject data = item.object("data");
-        if (!item.ok())
-            return Result<VideoTimelinePage>::failure(
-                endpointError(ErrorKind::Parse, TimelinePath, item.error(), itemPath));
-        // Non-video cards (ads/live entries) may omit data; unknown future card
-        // types are skipped instead of failing the whole page.
-        if (data.isEmpty())
-            continue;
-        auto parsed = videoFrom(data, itemPath + QStringLiteral(".data"), TimelinePath);
-        if (!parsed)
-            return Result<VideoTimelinePage>::failure(parsed.error);
-        if (parsed.value->vid.isEmpty())
-            continue;
-        parsed.value->type = static_cast<int>(item.integer("type"));
-        if (!item.ok())
-            return Result<VideoTimelinePage>::failure(
-                endpointError(ErrorKind::Parse, TimelinePath, item.error(), itemPath));
+        if (!item.ok()) return parseFailure<VideoTimelinePage>(TimelinePath, item, itemPath);
+        if (data.isEmpty()) continue;
+        auto parsed = videoFrom(data, fieldPath(itemPath, "data"), TimelinePath);
+        if (!parsed) return Result<VideoTimelinePage>::failure(parsed.error);
+        if (parsed.value->vid.isEmpty()) continue;
+        parsed.value->type = int(item.integer("type"));
+        if (!item.ok()) return parseFailure<VideoTimelinePage>(TimelinePath, item, itemPath);
         page.items.append(*parsed.value);
     }
     return Result<VideoTimelinePage>::success(page);
@@ -178,131 +89,46 @@ Result<VideoTimelinePage> parseRecommendedVideos(const QJsonObject &root)
 
 Result<Video> parseVideoDetail(const QJsonObject &root)
 {
-    JsonReader reader(root, QStringLiteral("video.detail"));
-    const QJsonObject data = reader.object("data");
-    if (!reader.ok())
-        return Result<Video>::failure(
-            endpointError(ErrorKind::Parse, DetailPath, reader.error(),
-                          QStringLiteral("video.detail.data")));
-    if (!reader.has("data") || data.isEmpty())
-        return Result<Video>::failure(
-            endpointError(ErrorKind::Parse, DetailPath,
-                          QStringLiteral("video.detail.data: missing object"),
-                          QStringLiteral("video.detail.data")));
-    auto parsed = videoFrom(data, QStringLiteral("video.detail.data"), DetailPath);
-    if (!parsed)
-        return parsed;
+    const QString rootPath = QStringLiteral("video.detail");
+    const auto data = requireObject(root, "data", rootPath, DetailPath);
+    if (!data) return Result<Video>::failure(data.error);
+    if (data.value->isEmpty()) return missingFailure<Video>(DetailPath, fieldPath(rootPath, "data"), QStringLiteral("object"));
+    auto parsed = videoFrom(*data.value, fieldPath(rootPath, "data"), DetailPath);
+    if (!parsed) return parsed;
     if (parsed.value->vid.isEmpty())
-        return Result<Video>::failure(
-            endpointError(ErrorKind::Parse, DetailPath,
-                          QStringLiteral("video.detail.data: missing vid"),
-                          QStringLiteral("video.detail.data.vid")));
+        return Result<Video>::failure(endpointError(ErrorKind::Parse, DetailPath, QStringLiteral("video.detail.data: missing vid"), QStringLiteral("video.detail.data.vid")));
     return parsed;
 }
 
 Result<QList<VideoPlayUrl>> parseVideoUrls(const QJsonObject &root)
 {
-    JsonReader reader(root, QStringLiteral("video.playUrls"));
-    const QJsonArray items = reader.array("urls");
-    if (!reader.ok())
-        return Result<QList<VideoPlayUrl>>::failure(
-            endpointError(ErrorKind::Parse, PlayUrlPath, reader.error(),
-                          QStringLiteral("video.playUrls.urls")));
-    if (!reader.has("urls"))
-        return Result<QList<VideoPlayUrl>>::failure(
-            endpointError(ErrorKind::Parse, PlayUrlPath,
-                          QStringLiteral("video.playUrls.urls: missing array"),
-                          QStringLiteral("video.playUrls.urls")));
-
-    QList<VideoPlayUrl> urls;
-    urls.reserve(items.size());
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        const QString path = QStringLiteral("video.playUrls.urls[%1]").arg(i);
-        if (!items.at(i).isObject())
-            return Result<QList<VideoPlayUrl>>::failure(
-                endpointError(ErrorKind::Parse, PlayUrlPath,
-                              path + QStringLiteral(": expected object"), path));
-        const auto parsed = playUrlFrom(items.at(i).toObject(), path, PlayUrlPath);
-        if (!parsed)
-            return Result<QList<VideoPlayUrl>>::failure(parsed.error);
-        urls.append(*parsed.value);
-    }
-    return Result<QList<VideoPlayUrl>>::success(urls);
+    return parseListEndpoint<VideoPlayUrl>(root, "urls", QStringLiteral("video.playUrls"), PlayUrlPath,
+        [](const QJsonObject &o, const QString &p) { return playUrlFrom(o, p, PlayUrlPath); });
 }
 
-void fetchRecommendedVideos(NcmClient &client, int offset, QObject *context,
-                            VideoTimelineCallback callback)
+void fetchRecommendedVideos(NcmClient &client, int offset, QObject *context, VideoTimelineCallback cb)
 {
     const int pageOffset = std::max(0, offset);
-    const QJsonObject payload{
-        {QStringLiteral("offset"), pageOffset},
-        {QStringLiteral("filterLives"), QStringLiteral("[]")},
-        {QStringLiteral("withProgramInfo"), QStringLiteral("true")},
-        {QStringLiteral("needUrl"), QStringLiteral("1")},
-        {QStringLiteral("resolution"), QStringLiteral("480")},
-    };
-    postWeapiJson(client, context, QString::fromLatin1(TimelinePath), payload, true,
-                  [callback = std::move(callback), pageOffset](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<VideoTimelinePage>::failure(root.error));
-            return;
-        }
-        auto page = parseRecommendedVideos(*root.value);
-        if (page)
-            page.value->offset = pageOffset;
-        callback(std::move(page));
-    });
+    const QJsonObject payload{{QStringLiteral("offset"), pageOffset}, {QStringLiteral("filterLives"), QStringLiteral("[]")},
+                              {QStringLiteral("withProgramInfo"), QStringLiteral("true")}, {QStringLiteral("needUrl"), QStringLiteral("1")}, {QStringLiteral("resolution"), QStringLiteral("480")}};
+    fetchPostWeapi<VideoTimelinePage>(client, context, QString::fromLatin1(TimelinePath), payload, true,
+        [pageOffset](const QJsonObject &root) { auto p = parseRecommendedVideos(root); if (p) p.value->offset = pageOffset; return p; }, std::move(cb));
 }
 
-void fetchVideoDetail(NcmClient &client, QString vid, QObject *context,
-                      VideoDetailCallback callback)
+void fetchVideoDetail(NcmClient &client, QString vid, QObject *context, VideoDetailCallback cb)
 {
-    if (vid.isEmpty()) {
-        if (callback)
-            callback(Result<Video>::failure(
-                endpointError(ErrorKind::InvalidRequest, QString::fromLatin1(DetailPath),
-                              QStringLiteral("vid must not be empty"))));
-        return;
-    }
-    const QJsonObject payload{{QStringLiteral("id"), vid}};
-    postWeapiJson(client, context, QString::fromLatin1(DetailPath), payload, true,
-                  [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<Video>::failure(root.error));
-            return;
-        }
-        callback(parseVideoDetail(*root.value));
-    });
+    if (!cb) return;
+    if (vid.isEmpty()) return cb(invalidFailure<Video>(DetailPath, QStringLiteral("vid must not be empty")));
+    fetchPostWeapi<Video>(client, context, QString::fromLatin1(DetailPath), {{QStringLiteral("id"), vid}}, true, parseVideoDetail, std::move(cb));
 }
 
-void fetchVideoUrls(NcmClient &client, QString vid, int resolution, QObject *context,
-                    VideoPlayUrlsCallback callback)
+void fetchVideoUrls(NcmClient &client, QString vid, int resolution, QObject *context, VideoPlayUrlsCallback cb)
 {
-    if (vid.isEmpty() || resolution <= 0) {
-        if (callback) {
-            const QString message = vid.isEmpty()
-                ? QStringLiteral("vid must not be empty")
-                : QStringLiteral("resolution must be positive");
-            callback(Result<QList<VideoPlayUrl>>::failure(
-                endpointError(ErrorKind::InvalidRequest, QString::fromLatin1(PlayUrlPath),
-                              message)));
-        }
-        return;
-    }
-    const QByteArray ids =
-        QJsonDocument(QJsonArray{QJsonValue(vid)}).toJson(QJsonDocument::Compact);
-    const QJsonObject payload{
-        {QStringLiteral("ids"), QString::fromUtf8(ids)},
-        {QStringLiteral("resolution"), resolution},
-    };
-    postWeapiJson(client, context, QString::fromLatin1(PlayUrlPath), payload, true,
-                  [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<QList<VideoPlayUrl>>::failure(root.error));
-            return;
-        }
-        callback(parseVideoUrls(*root.value));
-    });
+    if (!cb) return;
+    if (vid.isEmpty() || resolution <= 0)
+        return cb(invalidFailure<QList<VideoPlayUrl>>(PlayUrlPath, vid.isEmpty() ? QStringLiteral("vid must not be empty") : QStringLiteral("resolution must be positive")));
+    const QByteArray ids = QJsonDocument(QJsonArray{QJsonValue(vid)}).toJson(QJsonDocument::Compact);
+    fetchPostWeapi<QList<VideoPlayUrl>>(client, context, QString::fromLatin1(PlayUrlPath),
+        {{QStringLiteral("ids"), QString::fromUtf8(ids)}, {QStringLiteral("resolution"), resolution}}, true, parseVideoUrls, std::move(cb));
 }
-
 } // namespace ncm::sdk

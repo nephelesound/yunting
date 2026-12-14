@@ -18,133 +18,65 @@ constexpr auto LikedIdsPath = "api/song/like/get";
 constexpr qsizetype MaxToplists = 12;
 constexpr qsizetype MaxHotSearches = 20;
 
-QString fieldPath(const QString &objectPath, const char *key)
-{
-    return objectPath + QLatin1Char('.') + QLatin1String(key);
-}
-
-QString indexedPath(const QString &arrayPath, qsizetype index)
-{
-    return arrayPath + QLatin1Char('[') + QString::number(index) + QLatin1Char(']');
-}
-
 Result<ToplistPreview> previewFrom(const QJsonObject &object, const QString &path)
 {
-    const QString endpoint = QString::fromLatin1(ToplistDetailPath);
-    JsonReader reader(object, path);
-    ToplistPreview preview;
-    preview.name = reader.string("first");
-    if (!reader.ok())
-        return parseFailure<ToplistPreview>(endpoint, reader, fieldPath(path, "first"));
-    preview.artist = reader.string("second");
-    if (!reader.ok())
-        return parseFailure<ToplistPreview>(endpoint, reader, fieldPath(path, "second"));
-    return Result<ToplistPreview>::success(preview);
+    JsonReader r(object, path);
+    ToplistPreview p{r.string("first"), r.string("second")};
+    return r.ok() ? Result<ToplistPreview>::success(p) : parseFailure<ToplistPreview>(QString::fromLatin1(ToplistDetailPath), r);
 }
 
 Result<Toplist> toplistFrom(const QJsonObject &object, const QString &path)
 {
     const QString endpoint = QString::fromLatin1(ToplistDetailPath);
-    JsonReader reader(object, path);
-    Toplist toplist;
-    toplist.id = reader.number("id");
-    if (!reader.ok())
-        return parseFailure<Toplist>(endpoint, reader, fieldPath(path, "id"));
-    toplist.name = reader.string("name");
-    if (!reader.ok())
-        return parseFailure<Toplist>(endpoint, reader, fieldPath(path, "name"));
-    toplist.cover = reader.string("coverImgUrl");
-    if (!reader.ok())
-        return parseFailure<Toplist>(endpoint, reader, fieldPath(path, "coverImgUrl"));
-    toplist.update = reader.string("updateFrequency");
-    if (!reader.ok())
-        return parseFailure<Toplist>(endpoint, reader, fieldPath(path, "updateFrequency"));
-    toplist.count = reader.number("trackCount");
-    if (!reader.ok())
-        return parseFailure<Toplist>(endpoint, reader, fieldPath(path, "trackCount"));
-
-    const QString tracksPath = fieldPath(path, "tracks");
-    const QJsonArray tracks = reader.array("tracks");
-    if (!reader.ok())
-        return parseFailure<Toplist>(endpoint, reader, tracksPath);
-    toplist.preview.reserve(tracks.size());
-    for (qsizetype i = 0; i < tracks.size(); ++i) {
-        const QString trackPath = indexedPath(tracksPath, i);
-        if (!tracks.at(i).isObject())
-            return itemTypeFailure<Toplist>(endpoint, trackPath);
-        const auto preview = previewFrom(tracks.at(i).toObject(), trackPath);
-        if (!preview)
-            return Result<Toplist>::failure(preview.error);
-        toplist.preview.append(*preview.value);
-    }
-    return Result<Toplist>::success(toplist);
+    JsonReader r(object, path);
+    Toplist t{r.number("id"), r.string("name"), r.string("coverImgUrl"), r.string("updateFrequency"), r.number("trackCount"), {}};
+    const QJsonArray tracks = r.array("tracks");
+    if (!r.ok()) return parseFailure<Toplist>(endpoint, r);
+    auto preview = parseObjectArray<ToplistPreview>(tracks, fieldPath(path, "tracks"), endpoint, previewFrom);
+    if (!preview) return Result<Toplist>::failure(preview.error);
+    t.preview = std::move(*preview.value);
+    return Result<Toplist>::success(t);
 }
 
 Result<HotSearch> hotSearchFrom(const QJsonObject &object, const QString &path)
 {
-    const QString endpoint = QString::fromLatin1(HotSearchListPath);
-    JsonReader reader(object, path);
-    HotSearch hot;
-    hot.word = reader.string("searchWord");
+    JsonReader r(object, path);
+    HotSearch hot{r.string("searchWord"), r.string("content"), r.number("score")};
+    return r.ok() ? Result<HotSearch>::success(hot) : parseFailure<HotSearch>(QString::fromLatin1(HotSearchListPath), r);
+}
+
+template <typename Item, typename Fn>
+Result<QList<Item>> parseCappedArray(const QJsonObject &root, const char *endpointCstr,
+                                     const QString &rootPath, const char *key, qsizetype cap,
+                                     Fn &&parseItem)
+{
+    const QString endpoint = QString::fromLatin1(endpointCstr);
+    const QString listPath = fieldPath(rootPath, key);
+    JsonReader reader(root, rootPath);
+    QJsonArray rows = reader.array(key);
     if (!reader.ok())
-        return parseFailure<HotSearch>(endpoint, reader, fieldPath(path, "searchWord"));
-    hot.note = reader.string("content");
-    if (!reader.ok())
-        return parseFailure<HotSearch>(endpoint, reader, fieldPath(path, "content"));
-    hot.score = reader.number("score");
-    if (!reader.ok())
-        return parseFailure<HotSearch>(endpoint, reader, fieldPath(path, "score"));
-    return Result<HotSearch>::success(hot);
+        return parseFailure<QList<Item>>(endpoint, reader, listPath);
+    if (rows.size() > cap) {
+        QJsonArray truncated;
+        for (qsizetype i = 0; i < cap; ++i)
+            truncated.append(rows.at(i));
+        rows = std::move(truncated);
+    }
+    return parseObjectArray<Item>(rows, listPath, endpoint, parseItem);
 }
 
 } // namespace
 
 Result<QList<Toplist>> parseToplists(const QJsonObject &root)
 {
-    const QString endpoint = QString::fromLatin1(ToplistDetailPath);
-    const QString rootPath = QStringLiteral("toplists");
-    const QString listPath = fieldPath(rootPath, "list");
-    JsonReader reader(root, rootPath);
-    const QJsonArray rows = reader.array("list");
-    if (!reader.ok())
-        return parseFailure<QList<Toplist>>(endpoint, reader, listPath);
-
-    QList<Toplist> toplists;
-    toplists.reserve(qMin(rows.size(), MaxToplists));
-    for (qsizetype i = 0; i < rows.size() && i < MaxToplists; ++i) {
-        const QString rowPath = indexedPath(listPath, i);
-        if (!rows.at(i).isObject())
-            return itemTypeFailure<QList<Toplist>>(endpoint, rowPath);
-        const auto toplist = toplistFrom(rows.at(i).toObject(), rowPath);
-        if (!toplist)
-            return Result<QList<Toplist>>::failure(toplist.error);
-        toplists.append(*toplist.value);
-    }
-    return Result<QList<Toplist>>::success(std::move(toplists));
+    return parseCappedArray<Toplist>(root, ToplistDetailPath, QStringLiteral("toplists"), "list",
+                                     MaxToplists, toplistFrom);
 }
 
 Result<QList<HotSearch>> parseHotSearches(const QJsonObject &root)
 {
-    const QString endpoint = QString::fromLatin1(HotSearchListPath);
-    const QString rootPath = QStringLiteral("hotSearches");
-    const QString dataPath = fieldPath(rootPath, "data");
-    JsonReader reader(root, rootPath);
-    const QJsonArray rows = reader.array("data");
-    if (!reader.ok())
-        return parseFailure<QList<HotSearch>>(endpoint, reader, dataPath);
-
-    QList<HotSearch> hotSearches;
-    hotSearches.reserve(qMin(rows.size(), MaxHotSearches));
-    for (qsizetype i = 0; i < rows.size() && i < MaxHotSearches; ++i) {
-        const QString rowPath = indexedPath(dataPath, i);
-        if (!rows.at(i).isObject())
-            return itemTypeFailure<QList<HotSearch>>(endpoint, rowPath);
-        const auto hot = hotSearchFrom(rows.at(i).toObject(), rowPath);
-        if (!hot)
-            return Result<QList<HotSearch>>::failure(hot.error);
-        hotSearches.append(*hot.value);
-    }
-    return Result<QList<HotSearch>>::success(std::move(hotSearches));
+    return parseCappedArray<HotSearch>(root, HotSearchListPath, QStringLiteral("hotSearches"),
+                                       "data", MaxHotSearches, hotSearchFrom);
 }
 
 Result<LikedIds> parseLikedIds(const QJsonObject &root)

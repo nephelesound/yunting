@@ -5,520 +5,176 @@
 #include "sdk/service.h"
 
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonValue>
 #include <QStringList>
 #include <algorithm>
 #include <utility>
 
 namespace ncm::sdk {
 namespace {
+constexpr auto SystemNoticesPath = "msg/notices", CommentNotificationsPath = "v1/user/comments/", ForwardNotificationsPath = "forwards/get";
 
-// Error::endpoint carries these weapi-relative paths; the shared transport
-// prepends "weapi/". The reference modules' "/api/..." prefix is stripped when
-// they build their weapi URL (request.js: uri.substr(5)) and must not be passed
-// to NcmClient::postWeapi, which would otherwise request /weapi/api/....
-constexpr auto SystemNoticesPath = "msg/notices";
-constexpr auto CommentNotificationsPath = "v1/user/comments/";
-constexpr auto ForwardNotificationsPath = "forwards/get";
-
-// Notification ids are strings in captured notice responses but numbers in
-// other recordings; forward video ids are also sometimes non-numeric strings.
-// JsonReader intentionally rejects mixed shapes, so identity fields get this
-// narrow dual-shape read. Non-numeric values become 0 rather than failing an
-// otherwise renderable row.
-qint64 numericId(const QJsonObject &object, const char *key)
+NotificationUser userFrom(const QJsonObject &obj, const QString &path)
 {
-    const QJsonValue value = object.value(QLatin1String(key));
-    if (value.isDouble())
-        return static_cast<qint64>(value.toDouble());
-    if (value.isString()) {
-        bool ok = false;
-        const qint64 id = value.toString().toLongLong(&ok);
-        return ok ? id : 0;
+    JsonReader r(obj, path);
+    return {numericId(obj, "userId"), r.string("nickname"), r.string("avatarUrl"),
+            r.object("pendantData").value(QStringLiteral("imageUrl")).toString(),
+            r.object("avatarDetail").value(QStringLiteral("identityIconUrl")).toString()};
+}
+
+SystemNoticePayload noticePayloadFrom(const QJsonObject &obj, const QString &path)
+{
+    JsonReader r(obj, path), c(r.object("comment"), fieldPath(path, "comment")),
+               pl(r.object("playlist"), fieldPath(path, "playlist")), g(r.object("generalNotice"), fieldPath(path, "generalNotice"));
+    const QJsonObject comment = r.object("comment"), playlist = r.object("playlist"), general = r.object("generalNotice");
+    return {int(r.integer("type")), userFrom(r.object("user"), fieldPath(path, "user")),
+            numericId(comment, "commentId"), c.string("content"), c.integer("time"), numericId(comment, "parentCommentId"),
+            numericId(playlist, "id"), pl.string("name"), pl.string("coverImgUrl"),
+            g.string("actionDesc"), g.string("content"), g.string("webUrl"), g.string("nativeUrl"),
+            int(numericId(general, "type")), numericId(general, "resourceId"), int(numericId(general, "specialResourceType"))};
+}
+
+Result<SystemNotice> systemNoticeFrom(const QJsonObject &obj, const QString &path)
+{
+    JsonReader r(obj, path);
+    SystemNotice n{numericId(obj, "id"), numericId(obj, "userId"), r.integer("time"), r.boolean("queued"), int(r.integer("type")), false, {}};
+    if (!r.ok()) return parseFailure<SystemNotice>(SystemNoticesPath, r, path);
+    if (const QJsonObject payload = decodeJsonObject(optionalString(obj, "notice")); !payload.isEmpty()) {
+        n.payloadValid = true; n.payload = noticePayloadFrom(payload, fieldPath(path, "notice"));
     }
-    return 0;
+    return Result<SystemNotice>::success(n);
 }
 
-QString optionalString(const QJsonObject &object, const char *key)
+Result<CommentNotification> commentNotificationFrom(const QJsonObject &obj, const QString &path)
 {
-    // Narrow helper for optional fields whose observed shape is nullable or
-    // mixed: expression URLs (Object in the reference comment model) and the
-    // embedded payload strings. Treat a non-string shape as absent instead of
-    // failing the whole notification row.
-    const QJsonValue value = object.value(QLatin1String(key));
-    return value.isString() ? value.toString() : QString();
+    JsonReader r(obj, path);
+    CommentNotification n{
+        userFrom(r.object("user"), fieldPath(path, "user")), userFrom(r.object("beRepliedUser"), fieldPath(path, "beRepliedUser")),
+        r.string("beRepliedContent"), r.string("content"), r.integer("time"), numericId(obj, "parentCommentId"),
+        int(numericId(obj, "resourceType")), int(numericId(obj, "commentLocationType")),
+        r.string("combindId"), optionalString(obj, "expressionUrl"), optionalString(obj, "beRepliedExpressionUrl")};
+    return r.ok() ? Result<CommentNotification>::success(n) : parseFailure<CommentNotification>(CommentNotificationsPath, r, path);
 }
 
-bool decodeObject(const QString &encoded, QJsonObject *object)
+struct ForwardContent { QString kind; qint64 id = 0; QString title, cover, artist; };
+
+ForwardContent directContentFrom(const QJsonObject &obj)
 {
-    if (encoded.isEmpty())
-        return false;
-    const QJsonDocument document = QJsonDocument::fromJson(encoded.toUtf8());
-    if (!document.isObject())
-        return false;
-    *object = document.object();
-    return true;
-}
-
-NotificationUser userFrom(const QJsonObject &object, const QString &path)
-{
-    JsonReader reader(object, path);
-    NotificationUser user;
-    user.id = numericId(object, "userId");
-    user.name = reader.string("nickname");
-    user.avatar = reader.string("avatarUrl");
-    user.pendant = reader.object("pendantData").value(QStringLiteral("imageUrl")).toString();
-    user.identityIcon =
-        reader.object("avatarDetail").value(QStringLiteral("identityIconUrl")).toString();
-    return user;
-}
-
-SystemNoticePayload noticePayloadFrom(const QJsonObject &object, const QString &path)
-{
-    JsonReader reader(object, path);
-    SystemNoticePayload payload;
-    payload.type = static_cast<int>(reader.integer("type"));
-    payload.user = userFrom(reader.object("user"), path + QStringLiteral(".user"));
-
-    const QJsonObject comment = reader.object("comment");
-    JsonReader commentReader(comment, path + QStringLiteral(".comment"));
-    payload.commentId = numericId(comment, "commentId");
-    payload.commentContent = commentReader.string("content");
-    payload.commentTime = commentReader.integer("time");
-    payload.commentParentId = numericId(comment, "parentCommentId");
-
-    const QJsonObject playlist = reader.object("playlist");
-    JsonReader playlistReader(playlist, path + QStringLiteral(".playlist"));
-    payload.playlistId = numericId(playlist, "id");
-    payload.playlistName = playlistReader.string("name");
-    payload.playlistCover = playlistReader.string("coverImgUrl");
-
-    const QJsonObject general = reader.object("generalNotice");
-    JsonReader generalReader(general, path + QStringLiteral(".generalNotice"));
-    payload.actionDesc = generalReader.string("actionDesc");
-    payload.content = generalReader.string("content");
-    payload.webUrl = generalReader.string("webUrl");
-    payload.nativeUrl = generalReader.string("nativeUrl");
-    payload.generalType = static_cast<int>(numericId(general, "type"));
-    payload.resourceId = numericId(general, "resourceId");
-    payload.specialResourceType =
-        static_cast<int>(numericId(general, "specialResourceType"));
-    // Every field above is optional; embedded payload type errors are ignored.
-    return payload;
-}
-
-Result<SystemNotice> systemNoticeFrom(const QJsonObject &object, const QString &path)
-{
-    JsonReader reader(object, path);
-    SystemNotice notice;
-    notice.queued = reader.boolean("queued");
-    notice.id = numericId(object, "id");
-    notice.userId = numericId(object, "userId");
-    notice.time = reader.integer("time");
-    notice.type = static_cast<int>(reader.integer("type"));
-    if (!reader.ok())
-        return parseFailure<SystemNotice>(SystemNoticesPath, reader, path);
-    // A non-string `notice` is treated like malformed embedded JSON so the
-    // outer row remains renderable.
-    const QString encoded = optionalString(object, "notice");
-
-    QJsonObject payload;
-    if (decodeObject(encoded, &payload)) {
-        notice.payloadValid = true;
-        notice.payload = noticePayloadFrom(payload, path + QStringLiteral(".notice"));
-    }
-    return Result<SystemNotice>::success(notice);
-}
-
-Result<CommentNotification> commentNotificationFrom(const QJsonObject &object,
-                                                    const QString &path)
-{
-    JsonReader reader(object, path);
-    CommentNotification notification;
-    notification.user = userFrom(reader.object("user"), path + QStringLiteral(".user"));
-    notification.repliedUser =
-        userFrom(reader.object("beRepliedUser"), path + QStringLiteral(".beRepliedUser"));
-    notification.repliedContent = reader.string("beRepliedContent");
-    notification.content = reader.string("content");
-    notification.time = reader.integer("time");
-    notification.parentCommentId = numericId(object, "parentCommentId");
-    notification.resourceType = static_cast<int>(numericId(object, "resourceType"));
-    notification.commentLocationType =
-        static_cast<int>(numericId(object, "commentLocationType"));
-    notification.combinedId = reader.string("combindId");
-    notification.expressionUrl = optionalString(object, "expressionUrl");
-    notification.repliedExpressionUrl = optionalString(object, "beRepliedExpressionUrl");
-    if (!reader.ok())
-        return parseFailure<CommentNotification>(CommentNotificationsPath, reader, path);
-    return Result<CommentNotification>::success(notification);
-}
-
-struct ForwardContent {
-    QString kind;
-    qint64 id = 0;
-    QString title;
-    QString cover;
-    QString artist;
-};
-
-ForwardContent directContentFrom(const QJsonObject &object, const QString &path)
-{
-    ForwardContent content;
-
-    const QJsonObject song = object.value(QStringLiteral("song")).toObject();
-    if (!song.isEmpty()) {
-        JsonReader songReader(song, path + QStringLiteral(".song"));
-        content.kind = QStringLiteral("song");
-        content.id = numericId(song, "id");
-        content.title = songReader.string("name");
-        JsonReader albumReader(songReader.object("album"),
-                               path + QStringLiteral(".song.album"));
-        content.cover = albumReader.string("picUrl");
+    if (const QJsonObject song = obj.value(QStringLiteral("song")).toObject(); !song.isEmpty()) {
         const QStringList artists = objectNameList(song.value(QStringLiteral("artists")).toArray());
-        if (!artists.isEmpty())
-            content.artist = artists.first();
-        return content;
+        return {QStringLiteral("song"), numericId(song, "id"), song.value(QStringLiteral("name")).toString(),
+                song.value(QStringLiteral("album")).toObject().value(QStringLiteral("picUrl")).toString(),
+                artists.isEmpty() ? QString() : artists.first()};
     }
-
-    const QJsonObject playlist = object.value(QStringLiteral("playlist")).toObject();
-    if (!playlist.isEmpty()) {
-        JsonReader playlistReader(playlist, path + QStringLiteral(".playlist"));
-        content.kind = QStringLiteral("playlist");
-        content.id = numericId(playlist, "id");
-        content.title = playlistReader.string("name");
-        content.cover = playlistReader.string("coverImgUrl");
-        JsonReader creatorReader(playlistReader.object("creator"),
-                                 path + QStringLiteral(".playlist.creator"));
-        content.artist = creatorReader.string("nickname");
-        return content;
+    struct Spec { const char *key, *idKey, *altIdKey, *titleKey, *coverKey, *artistObj, *artistKey; };
+    for (const auto &s : std::initializer_list<Spec>{
+             {"playlist", "id", nullptr, "name", "coverImgUrl", "creator", "nickname"},
+             {"album", "id", nullptr, "name", "picUrl", "artist", "name"},
+             {"program", "id", nullptr, "name", "coverUrl", "radio", "name"},
+             {"video", "videoId", "vid", "title", "coverUrl", "creator", "nickname"}}) {
+        const QJsonObject c = obj.value(QLatin1String(s.key)).toObject();
+        if (c.isEmpty()) continue;
+        qint64 id = numericId(c, s.idKey);
+        if (id == 0 && s.altIdKey) id = numericId(c, s.altIdKey);
+        return {QString::fromLatin1(s.key), id, c.value(QLatin1String(s.titleKey)).toString(),
+                c.value(QLatin1String(s.coverKey)).toString(), c.value(QLatin1String(s.artistObj)).toObject().value(QLatin1String(s.artistKey)).toString()};
     }
-
-    const QJsonObject album = object.value(QStringLiteral("album")).toObject();
-    if (!album.isEmpty()) {
-        JsonReader albumReader(album, path + QStringLiteral(".album"));
-        content.kind = QStringLiteral("album");
-        content.id = numericId(album, "id");
-        content.title = albumReader.string("name");
-        content.cover = albumReader.string("picUrl");
-        JsonReader artistReader(albumReader.object("artist"),
-                                path + QStringLiteral(".album.artist"));
-        content.artist = artistReader.string("name");
-        return content;
-    }
-
-    const QJsonObject program = object.value(QStringLiteral("program")).toObject();
-    if (!program.isEmpty()) {
-        JsonReader programReader(program, path + QStringLiteral(".program"));
-        content.kind = QStringLiteral("program");
-        content.id = numericId(program, "id");
-        content.title = programReader.string("name");
-        content.cover = programReader.string("coverUrl");
-        JsonReader radioReader(programReader.object("radio"),
-                               path + QStringLiteral(".program.radio"));
-        content.artist = radioReader.string("name");
-        return content;
-    }
-
-    const QJsonObject video = object.value(QStringLiteral("video")).toObject();
-    if (!video.isEmpty()) {
-        JsonReader videoReader(video, path + QStringLiteral(".video"));
-        content.kind = QStringLiteral("video");
-        content.id = numericId(video, "videoId");
-        if (content.id == 0)
-            content.id = numericId(video, "vid");
-        content.title = videoReader.string("title");
-        content.cover = videoReader.string("coverUrl");
-        JsonReader creatorReader(videoReader.object("creator"),
-                                 path + QStringLiteral(".video.creator"));
-        content.artist = creatorReader.string("nickname");
-        return content;
-    }
-
-    return content;
+    return {};
 }
 
-ForwardContent eventContentFrom(const QJsonObject &event, const QString &path,
-                                QString *eventMessage)
+ForwardContent eventContentFrom(const QJsonObject &event, QString *eventMessage)
 {
-    QJsonObject shared;
-    if (decodeObject(event.value(QStringLiteral("json")).toString(), &shared)) {
-        JsonReader sharedReader(shared, path + QStringLiteral(".json"));
-        if (eventMessage && eventMessage->isEmpty())
-            *eventMessage = sharedReader.string("msg");
-        const ForwardContent content = directContentFrom(shared, path + QStringLiteral(".json"));
-        if (!content.kind.isEmpty())
-            return content;
+    if (const QJsonObject shared = decodeJsonObject(event.value(QStringLiteral("json")).toString()); !shared.isEmpty()) {
+        if (eventMessage && eventMessage->isEmpty()) *eventMessage = shared.value(QStringLiteral("msg")).toString();
+        if (const ForwardContent c = directContentFrom(shared); !c.kind.isEmpty()) return c;
     }
-
-    ForwardContent content;
-    content.kind = QStringLiteral("event");
-    content.id = numericId(event, "id");
-    JsonReader eventReader(event, path);
-    const QJsonObject info = eventReader.object("info");
-    JsonReader infoReader(info, path + QStringLiteral(".info"));
-    content.title = infoReader.string("title");
-    if (content.title.isEmpty())
-        content.title = infoReader.string("resourceTitle");
-    const QJsonObject thread = infoReader.object("commentThread");
-    JsonReader threadReader(thread, path + QStringLiteral(".info.commentThread"));
-    const QJsonObject resourceInfo = threadReader.object("resourceInfo");
-    JsonReader resourceReader(resourceInfo,
-                              path + QStringLiteral(".info.commentThread.resourceInfo"));
-    if (content.title.isEmpty())
-        content.title = resourceReader.string("name");
-    content.cover = resourceReader.string("imgUrl");
-    JsonReader userReader(eventReader.object("user"), path + QStringLiteral(".user"));
-    content.artist = userReader.string("nickname");
-    return content;
+    const QJsonObject info = event.value(QStringLiteral("info")).toObject(),
+                      ri = info.value(QStringLiteral("commentThread")).toObject().value(QStringLiteral("resourceInfo")).toObject();
+    QString title = info.value(QStringLiteral("title")).toString();
+    if (title.isEmpty()) title = info.value(QStringLiteral("resourceTitle")).toString();
+    if (title.isEmpty()) title = ri.value(QStringLiteral("name")).toString();
+    return {QStringLiteral("event"), numericId(event, "id"), title, ri.value(QStringLiteral("imgUrl")).toString(),
+            event.value(QStringLiteral("user")).toObject().value(QStringLiteral("nickname")).toString()};
 }
 
-void assignForwardContent(ForwardNotification &notification, const ForwardContent &content)
+void assignForwardContent(ForwardNotification &n, const ForwardContent &c)
 {
-    notification.resourceKind = content.kind;
-    notification.resourceId = content.id;
-    notification.resourceTitle = content.title;
-    notification.resourceCover = content.cover;
-    notification.resourceArtist = content.artist;
+    n.resourceKind = c.kind; n.resourceId = c.id; n.resourceTitle = c.title; n.resourceCover = c.cover; n.resourceArtist = c.artist;
 }
 
-Result<ForwardNotification> forwardNotificationFrom(const QJsonObject &object,
-                                                    const QString &path)
+Result<ForwardNotification> forwardNotificationFrom(const QJsonObject &obj, const QString &path)
 {
-    JsonReader reader(object, path);
-    ForwardNotification notification;
-    notification.id = numericId(object, "id");
-    notification.userId = numericId(object, "userId");
-    notification.time = reader.integer("time");
-    notification.type = static_cast<int>(reader.integer("type"));
-    if (!reader.ok())
-        return parseFailure<ForwardNotification>(ForwardNotificationsPath, reader, path);
-    // A non-string `json` is treated like malformed embedded JSON so the outer
-    // row remains renderable.
-    const QString encoded = optionalString(object, "json");
-
-    QJsonObject outer;
-    if (!decodeObject(encoded, &outer))
-        return Result<ForwardNotification>::success(notification);
-    notification.payloadValid = true;
-
-    JsonReader outerReader(outer, path + QStringLiteral(".json"));
-    notification.user =
-        userFrom(outerReader.object("user"), path + QStringLiteral(".json.user"));
-    notification.eventType = static_cast<int>(outerReader.integer("type"));
-
-    QJsonObject shared;
-    if (!decodeObject(outer.value(QStringLiteral("json")).toString(), &shared))
-        return Result<ForwardNotification>::success(notification);
-
-    JsonReader sharedReader(shared, path + QStringLiteral(".json.json"));
-    notification.message = sharedReader.string("msg");
-
-    const QJsonObject event = shared.value(QStringLiteral("event")).toObject();
-    if (!event.isEmpty()) {
-        QString eventMessage;
-        const ForwardContent content =
-            eventContentFrom(event, path + QStringLiteral(".json.json.event"), &eventMessage);
-        if (notification.message.isEmpty())
-            notification.message = eventMessage;
-        if (notification.user.id == 0 && notification.user.name.isEmpty()
-            && notification.user.avatar.isEmpty()) {
-            notification.user =
-                userFrom(event.value(QStringLiteral("user")).toObject(),
-                         path + QStringLiteral(".json.json.event.user"));
-        }
-        if (notification.eventType == 0) {
-            JsonReader eventReader(event, path + QStringLiteral(".json.json.event"));
-            notification.eventType = static_cast<int>(eventReader.integer("type"));
-        }
-        if (!content.kind.isEmpty())
-            assignForwardContent(notification, content);
+    JsonReader r(obj, path);
+    ForwardNotification n;
+    n.id = numericId(obj, "id"); n.userId = numericId(obj, "userId"); n.time = r.integer("time"); n.type = int(r.integer("type"));
+    if (!r.ok()) return parseFailure<ForwardNotification>(ForwardNotificationsPath, r, path);
+    const QJsonObject outer = decodeJsonObject(optionalString(obj, "json"));
+    if (outer.isEmpty()) return Result<ForwardNotification>::success(n);
+    n.payloadValid = true;
+    JsonReader outerReader(outer, fieldPath(path, "json"));
+    n.user = userFrom(outerReader.object("user"), fieldPath(path, "json.user")); n.eventType = int(outerReader.integer("type"));
+    const QJsonObject shared = decodeJsonObject(outer.value(QStringLiteral("json")).toString());
+    if (shared.isEmpty()) return Result<ForwardNotification>::success(n);
+    n.message = shared.value(QStringLiteral("msg")).toString();
+    if (const QJsonObject event = shared.value(QStringLiteral("event")).toObject(); !event.isEmpty()) {
+        QString eventMsg;
+        const ForwardContent content = eventContentFrom(event, &eventMsg);
+        if (n.message.isEmpty()) n.message = eventMsg;
+        if (n.user.id == 0 && n.user.name.isEmpty() && n.user.avatar.isEmpty())
+            n.user = userFrom(event.value(QStringLiteral("user")).toObject(), fieldPath(path, "json.json.event.user"));
+        if (n.eventType == 0) n.eventType = int(JsonReader(event).integer("type"));
+        if (!content.kind.isEmpty()) assignForwardContent(n, content);
     }
-
-    if (notification.resourceKind.isEmpty()) {
-        const ForwardContent content =
-            directContentFrom(shared, path + QStringLiteral(".json.json"));
-        if (!content.kind.isEmpty())
-            assignForwardContent(notification, content);
-    }
-    return Result<ForwardNotification>::success(notification);
+    if (n.resourceKind.isEmpty()) if (const ForwardContent c = directContentFrom(shared); !c.kind.isEmpty()) assignForwardContent(n, c);
+    return Result<ForwardNotification>::success(n);
 }
-
 } // namespace
 
 Result<SystemNoticePage> parseSystemNotices(const QJsonObject &root)
 {
-    JsonReader reader(root, QStringLiteral("notification.notices"));
-    const QJsonArray items = reader.array("notices");
-    if (!reader.ok())
-        return parseFailure<SystemNoticePage>(
-            SystemNoticesPath, reader, QStringLiteral("notification.notices.notices"));
-    if (!reader.has("notices"))
-        return missingFailure<SystemNoticePage>(
-            SystemNoticesPath, QStringLiteral("notification.notices.notices"));
-
-    SystemNoticePage page;
-    page.more = reader.boolean("more");
-    if (!reader.ok())
-        return parseFailure<SystemNoticePage>(SystemNoticesPath, reader, reader.path());
-
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        const QString path =
-            QStringLiteral("notification.notices.notices[%1]").arg(i);
-        if (!items.at(i).isObject())
-            return itemTypeFailure<SystemNoticePage>(SystemNoticesPath, path);
-        const auto parsed = systemNoticeFrom(items.at(i).toObject(), path);
-        if (!parsed)
-            return Result<SystemNoticePage>::failure(parsed.error);
-        page.items.append(*parsed.value);
-    }
-    if (!page.items.isEmpty())
-        page.nextTime = page.items.last().time;
-    return Result<SystemNoticePage>::success(page);
+    auto page = parsePagedObject<SystemNoticePage, SystemNotice>(root, "notices", QStringLiteral("notification.notices"), SystemNoticesPath,
+        [](JsonReader &r, SystemNoticePage &p) { p.more = r.boolean("more"); }, systemNoticeFrom);
+    if (page && !page.value->items.isEmpty()) page.value->nextTime = page.value->items.last().time;
+    return page;
 }
 
 Result<CommentNotificationPage> parseCommentNotifications(const QJsonObject &root)
 {
-    JsonReader reader(root, QStringLiteral("notification.comments"));
-    const QJsonArray items = reader.array("comments");
-    if (!reader.ok())
-        return parseFailure<CommentNotificationPage>(
-            CommentNotificationsPath, reader,
-            QStringLiteral("notification.comments.comments"));
-    if (!reader.has("comments"))
-        return missingFailure<CommentNotificationPage>(
-            CommentNotificationsPath, QStringLiteral("notification.comments.comments"));
-
-    CommentNotificationPage page;
-    page.more = reader.boolean("more");
-    page.total = reader.integer("total");
-    if (!reader.ok())
-        return parseFailure<CommentNotificationPage>(
-            CommentNotificationsPath, reader, reader.path());
-
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        const QString path =
-            QStringLiteral("notification.comments.comments[%1]").arg(i);
-        if (!items.at(i).isObject())
-            return itemTypeFailure<CommentNotificationPage>(CommentNotificationsPath, path);
-        const auto parsed = commentNotificationFrom(items.at(i).toObject(), path);
-        if (!parsed)
-            return Result<CommentNotificationPage>::failure(parsed.error);
-        page.items.append(*parsed.value);
-    }
-    if (!page.items.isEmpty())
-        page.nextBeforeTime = page.items.last().time;
-    return Result<CommentNotificationPage>::success(page);
+    auto page = parsePagedObject<CommentNotificationPage, CommentNotification>(root, "comments", QStringLiteral("notification.comments"),
+        CommentNotificationsPath, [](JsonReader &r, CommentNotificationPage &p) { p.more = r.boolean("more"); p.total = r.integer("total"); },
+        commentNotificationFrom);
+    if (page && !page.value->items.isEmpty()) page.value->nextBeforeTime = page.value->items.last().time;
+    return page;
 }
 
 Result<ForwardNotificationPage> parseForwardNotifications(const QJsonObject &root)
 {
-    JsonReader reader(root, QStringLiteral("notification.forwards"));
-    const QJsonArray items = reader.array("forwards");
-    if (!reader.ok())
-        return parseFailure<ForwardNotificationPage>(
-            ForwardNotificationsPath, reader,
-            QStringLiteral("notification.forwards.forwards"));
-    if (!reader.has("forwards"))
-        return missingFailure<ForwardNotificationPage>(
-            ForwardNotificationsPath, QStringLiteral("notification.forwards.forwards"));
-
-    ForwardNotificationPage page;
-    page.more = reader.boolean("more");
-    page.newCount = static_cast<int>(reader.integer("newCount"));
-    page.lasttime = reader.integer("lasttime");
-    if (!reader.ok())
-        return parseFailure<ForwardNotificationPage>(
-            ForwardNotificationsPath, reader, reader.path());
-
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        const QString path =
-            QStringLiteral("notification.forwards.forwards[%1]").arg(i);
-        if (!items.at(i).isObject())
-            return itemTypeFailure<ForwardNotificationPage>(ForwardNotificationsPath, path);
-        const auto parsed = forwardNotificationFrom(items.at(i).toObject(), path);
-        if (!parsed)
-            return Result<ForwardNotificationPage>::failure(parsed.error);
-        page.items.append(*parsed.value);
-    }
-    return Result<ForwardNotificationPage>::success(page);
+    return parsePagedObject<ForwardNotificationPage, ForwardNotification>(root, "forwards", QStringLiteral("notification.forwards"),
+        ForwardNotificationsPath, [](JsonReader &r, ForwardNotificationPage &p) {
+            p.more = r.boolean("more"); p.newCount = int(r.integer("newCount")); p.lasttime = r.integer("lasttime");
+        }, forwardNotificationFrom);
 }
 
-void fetchSystemNotices(NcmClient &client, int limit, qint64 lasttime,
-                        QObject *context, SystemNoticesCallback callback)
+void fetchSystemNotices(NcmClient &client, int limit, qint64 lasttime, QObject *context, SystemNoticesCallback cb)
 {
-    if (!callback)
-        return;
-    const qint64 cursor = lasttime <= 0 ? -1 : lasttime;
-    const QJsonObject payload{
-        {"limit", limit > 0 ? limit : 30},
-        {"time", cursor},
-    };
-    postWeapiJson(client, context, QString::fromLatin1(SystemNoticesPath), payload, true,
-                  [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<SystemNoticePage>::failure(root.error));
-            return;
-        }
-        callback(parseSystemNotices(*root.value));
-    });
+    fetchPostWeapi<SystemNoticePage>(client, context, QString::fromLatin1(SystemNoticesPath),
+        {{"limit", limit > 0 ? limit : 30}, {"time", lasttime <= 0 ? -1 : lasttime}}, true, parseSystemNotices, std::move(cb));
 }
 
-void fetchCommentNotifications(NcmClient &client, qint64 uid, int limit,
-                               qint64 beforeTime, QObject *context,
-                               CommentNotificationsCallback callback)
+void fetchCommentNotifications(NcmClient &client, qint64 uid, int limit, qint64 beforeTime, QObject *context, CommentNotificationsCallback cb)
 {
-    if (!callback)
-        return;
-    if (uid <= 0) {
-        callback(Result<CommentNotificationPage>::failure(
-            endpointError(ErrorKind::InvalidRequest, QString::fromLatin1(CommentNotificationsPath),
-                          QStringLiteral("uid must be positive"))));
-        return;
-    }
-    const QString endpoint =
-        QString::fromLatin1(CommentNotificationsPath) + QString::number(uid);
-    const qint64 before = beforeTime <= 0 ? -1 : beforeTime;
-    const QJsonObject payload{
-        {"beforeTime", QString::number(before)},
-        {"limit", limit > 0 ? limit : 30},
-        {"total", QStringLiteral("true")},
-        {"uid", uid},
-    };
-    postWeapiJson(client, context, endpoint, payload, true,
-                  [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<CommentNotificationPage>::failure(root.error));
-            return;
-        }
-        callback(parseCommentNotifications(*root.value));
-    });
+    if (!cb) return;
+    if (uid <= 0) return cb(invalidFailure<CommentNotificationPage>(QString::fromLatin1(CommentNotificationsPath), QStringLiteral("uid must be positive")));
+    fetchPostWeapi<CommentNotificationPage>(client, context, QString::fromLatin1(CommentNotificationsPath) + QString::number(uid),
+        {{"beforeTime", QString::number(beforeTime <= 0 ? -1 : beforeTime)}, {"limit", limit > 0 ? limit : 30}, {"total", QStringLiteral("true")}, {"uid", uid}},
+        true, parseCommentNotifications, std::move(cb));
 }
 
-void fetchForwardNotifications(NcmClient &client, int limit, int offset,
-                               QObject *context, ForwardNotificationsCallback callback)
+void fetchForwardNotifications(NcmClient &client, int limit, int offset, QObject *context, ForwardNotificationsCallback cb)
 {
-    if (!callback)
-        return;
-    const int requestedOffset = std::max(0, offset);
-    const QJsonObject payload{
-        {"offset", requestedOffset},
-        {"limit", limit > 0 ? limit : 30},
-        {"total", QStringLiteral("true")},
-    };
-    postWeapiJson(client, context, QString::fromLatin1(ForwardNotificationsPath), payload, true,
-                  [callback = std::move(callback), requestedOffset]
-                  (Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ForwardNotificationPage>::failure(root.error));
-            return;
-        }
-        auto page = parseForwardNotifications(*root.value);
-        if (page)
-            page.value->offset = requestedOffset;
-        callback(std::move(page));
-    });
+    const int reqOffset = std::max(0, offset);
+    fetchPostWeapi<ForwardNotificationPage>(client, context, QString::fromLatin1(ForwardNotificationsPath),
+        {{"offset", reqOffset}, {"limit", limit > 0 ? limit : 30}, {"total", QStringLiteral("true")}}, true,
+        [reqOffset](const QJsonObject &root) { auto p = parseForwardNotifications(root); if (p) p.value->offset = reqOffset; return p; }, std::move(cb));
 }
-
 } // namespace ncm::sdk

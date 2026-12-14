@@ -31,10 +31,15 @@ QIODevice *CoverCache::data(const QUrl &url)
     if (!device || m_refreshing)
         return device;
 
-    const QNetworkCacheMetaData meta = metaData(url);
+    QNetworkCacheMetaData meta = metaData(url);
+    const QDateTime now = QDateTime::currentDateTimeUtc();
     const QDateTime refreshed = meta.attributes().value(RefreshedAt).toDateTime();
-    if (!refreshed.isValid() || refreshed.secsTo(QDateTime::currentDateTimeUtc()) >= RefreshEverySecs)
-        updateMetaData(meta);   // prepare() 记上现在
+    if (!refreshed.isValid() || refreshed.secsTo(now) >= RefreshEverySecs) {
+        auto attributes = meta.attributes();
+        attributes.insert(RefreshedAt, now);
+        meta.setAttributes(attributes);
+        updateMetaData(meta);
+    }
     return device;
 }
 

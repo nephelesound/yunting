@@ -59,6 +59,11 @@ target_include_directories(yunting_color PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(yunting_color PRIVATE -Wall -Wextra)
 target_link_libraries(yunting_color PUBLIC Qt6::Gui KF6::ColorScheme KF6::ConfigCore material_color_utilities)
 
+set(YUNTING_STORE_SOURCES
+    store.h store.cpp store_account.cpp store_like.cpp
+    store_playlist.cpp store_catalog.cpp store_social.cpp
+)
+
 qt_add_executable(yunting
     main.cpp cli.h cli.cpp
     link_parser.h link_parser.cpp links.h links.cpp
@@ -68,7 +73,7 @@ qt_add_executable(yunting
     downloadpaths.h
     ncmclient.h ncmclient.cpp traffic.h traffic.cpp
     cookievault.h cookievault.cpp
-    store.h store.cpp store_like.cpp store_playlist.cpp store_account.cpp store_follow.cpp store_comment.cpp store_user.cpp store_inbox.cpp store_stats.cpp store_notify.cpp store_social.cpp store_user_events.cpp store_library.cpp store_resource.cpp store_comment_extra.cpp store_lyrics_new.cpp store_on_demand.cpp store_discovery.cpp store_wiki.cpp store_cloud.cpp
+    ${YUNTING_STORE_SOURCES}
     ${YUNTING_SDK_SOURCES}
     session.h session.cpp
     querycache.h querycache.cpp

@@ -32,31 +32,23 @@ Tray::Tray(AudioEngine *audio, QObject *parent)
     // KStatusNotifierItem 自带默认菜单只有一行应用名；
     // DESIGN 的菜单第一行就是当前曲目，移除默认行，完全自持（见下方 setStandardActionsEnabled）。
     QMenu *menu = m_item->contextMenu();
-    const QList<QAction *> defaultActions = menu->actions();
-    for (QAction *a : defaultActions)
-        menu->removeAction(a);
-    m_trackAction = menu->addSection(QString());   // section：不可点
+    for (QAction *a : menu->actions()) menu->removeAction(a);
+    m_trackAction = menu->addSection(QString());
     m_playAction = menu->addAction(QString());
     m_likeAction = menu->addAction(QIcon::fromTheme(QStringLiteral("love-symbolic")), QString());
-    QAction *prev = menu->addAction(QIcon::fromTheme(QStringLiteral("media-skip-backward")),
-                                    QStringLiteral("上一首"));
-    QAction *next = menu->addAction(QIcon::fromTheme(QStringLiteral("media-skip-forward")),
-                                    QStringLiteral("下一首"));
+    QAction *prev = menu->addAction(QIcon::fromTheme(QStringLiteral("media-skip-backward")), QStringLiteral("上一首"));
+    QAction *next = menu->addAction(QIcon::fromTheme(QStringLiteral("media-skip-forward")), QStringLiteral("下一首"));
     menu->addSeparator();
     m_lyricsAction = menu->addAction(QStringLiteral("桌面歌词"));
     m_lyricsAction->setCheckable(true);
     m_lyricsLockAction = menu->addAction(QStringLiteral("锁定桌面歌词"));
     m_lyricsLockAction->setCheckable(true);
-    QAction *mini = menu->addAction(QIcon::fromTheme(QStringLiteral("window-minimize-pip")),
-                                    QStringLiteral("迷你播放器"));
+    QAction *mini = menu->addAction(QIcon::fromTheme(QStringLiteral("window-minimize-pip")), QStringLiteral("迷你播放器"));
 
-    // KStatusNotifierItem 默认只在弹出前追加自己的「恢复/最小化」「退出」项（文案随 locale、
-    // 恢复/最小化与左键重复）；关掉它，菜单完全自持，退出项等价于 qApp->quit()。
     m_item->setStandardActionsEnabled(false);
     menu->addSeparator();
-    QAction *quit = menu->addAction(QIcon::fromTheme(QStringLiteral("application-exit")),
-                                    QStringLiteral("退出"));
-    connect(quit, &QAction::triggered, qApp, &QCoreApplication::quit);
+    connect(menu->addAction(QIcon::fromTheme(QStringLiteral("application-exit")), QStringLiteral("退出")),
+            &QAction::triggered, qApp, &QCoreApplication::quit);
 
     connect(m_playAction, &QAction::triggered, m_audio, &AudioEngine::toggle);
     connect(m_likeAction, &QAction::triggered, this, &Tray::likeToggleRequested);
@@ -66,14 +58,10 @@ Tray::Tray(AudioEngine *audio, QObject *parent)
     connect(m_lyricsLockAction, &QAction::triggered, this, &Tray::desktopLyricsLockToggleRequested);
     connect(mini, &QAction::triggered, this, &Tray::miniRequested);
 
-    // 中键播放/暂停（secondaryActivate）；滚轮音量 ±5%，直接作用于 AudioEngine
     connect(m_item, &KStatusNotifierItem::secondaryActivateRequested, m_audio, &AudioEngine::toggle);
     connect(m_item, &KStatusNotifierItem::scrollRequested, this, [this](int delta, Qt::Orientation o) {
-        if (o != Qt::Vertical)
-            return;
-        m_audio->setVolume(m_audio->volume() + (delta >= 0 ? 0.05 : -0.05));
+        if (o == Qt::Vertical) m_audio->setVolume(m_audio->volume() + (delta >= 0 ? 0.05 : -0.05));
     });
-
     connect(m_audio, &AudioEngine::trackChanged, this, &Tray::refreshTrackUi);
     connect(m_audio, &AudioEngine::playingChanged, this, &Tray::refreshPlayAction);
     refreshTrackUi();
@@ -82,66 +70,39 @@ Tray::Tray(AudioEngine *audio, QObject *parent)
     refreshLyricsActions();
 }
 
-void Tray::setAssociatedWindow(QWindow *window)
-{
-    m_item->setAssociatedWindow(window);
-}
-
-void Tray::notify(const QString &message)
-{
-    m_item->showMessage(QGuiApplication::applicationDisplayName(), message, iconName());
-}
+void Tray::setAssociatedWindow(QWindow *window) { m_item->setAssociatedWindow(window); }
+void Tray::notify(const QString &message) { m_item->showMessage(QGuiApplication::applicationDisplayName(), message, iconName()); }
 
 void Tray::setLiked(bool liked)
 {
-    if (liked == m_liked)
-        return;
-    m_liked = liked;
-    refreshLikeAction();
-    emit likedChanged();
+    if (liked != m_liked) { m_liked = liked; refreshLikeAction(); emit likedChanged(); }
 }
 
 void Tray::setDesktopLyricsShown(bool shown)
 {
-    if (shown == m_desktopLyricsShown)
-        return;
-    m_desktopLyricsShown = shown;
-    refreshLyricsActions();
-    emit desktopLyricsShownChanged();
+    if (shown != m_desktopLyricsShown) { m_desktopLyricsShown = shown; refreshLyricsActions(); emit desktopLyricsShownChanged(); }
 }
 
 void Tray::setDesktopLyricsLocked(bool locked)
 {
-    if (locked == m_desktopLyricsLocked)
-        return;
-    m_desktopLyricsLocked = locked;
-    refreshLyricsActions();
-    emit desktopLyricsLockedChanged();
+    if (locked != m_desktopLyricsLocked) { m_desktopLyricsLocked = locked; refreshLyricsActions(); emit desktopLyricsLockedChanged(); }
 }
 
 void Tray::refreshTrackUi()
 {
     const QVariantMap t = m_audio->track();
-    const QString name = t.value("name").toString();
-    const QString artist = t.value("artist").toString();
-    // 「曲名 — 歌手」与 DESIGN 逐字一致（U+2014 两侧空格）
-    const QString row = t.isEmpty() ? QStringLiteral("未在播放")
-                                    : QStringLiteral("%1 — %2").arg(name, artist);
-    m_trackAction->setText(row);
+    const QString name = t.value("name").toString(), artist = t.value("artist").toString();
+    m_trackAction->setText(t.isEmpty() ? QStringLiteral("未在播放") : QStringLiteral("%1 — %2").arg(name, artist));
     m_item->setToolTip(iconName(), t.isEmpty() ? QGuiApplication::applicationDisplayName() : name,
                        t.isEmpty() ? QStringLiteral("未在播放") : artist);
     refreshLikeAction();
 }
 
-void Tray::refreshPlayAction()
-{
-    m_playAction->setText(m_audio->playing() ? QStringLiteral("暂停") : QStringLiteral("播放"));
-}
+void Tray::refreshPlayAction() { m_playAction->setText(m_audio->playing() ? QStringLiteral("暂停") : QStringLiteral("播放")); }
 
 void Tray::refreshLikeAction()
 {
-    const bool hasTrack = !m_audio->track().isEmpty();
-    m_likeAction->setEnabled(hasTrack);
+    m_likeAction->setEnabled(!m_audio->track().isEmpty());
     m_likeAction->setText(m_liked ? QStringLiteral("取消喜欢") : QStringLiteral("喜欢"));
 }
 

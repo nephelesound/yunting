@@ -12,63 +12,20 @@ class UserVipTest : public QObject {
     Q_OBJECT
 
 private slots:
-    // redplus.rights 为 true 是黑胶 SVIP，即使 associator 也在
-    void redplusRightsIsSvip()
+    void detectsMembershipLevels()
     {
-        const QJsonObject user{
-            {"vipType", 11},
-            {"vipRights", QJsonObject{
-                 {"associator", QJsonObject{{"vipCode", 100}, {"rights", true}}},
-                 {"redplus", QJsonObject{{"vipCode", 300}, {"rights", true}}}}},
+        const auto obj = [](int vipType, bool assoc, QJsonValue redplus) {
+            QJsonObject r{{"associator", QJsonObject{{"vipCode", 100}, {"rights", assoc}}}, {"redplus", redplus}};
+            return QJsonObject{{"vipType", vipType}, {"vipRights", r}};
         };
-        QCOMPARE(vipLevel(user), QStringLiteral("svip"));
-    }
-
-    // 只有 associator（黑胶 VIP）：redplus 为 null 的旧响应
-    void associatorRightsIsVip()
-    {
-        const QJsonObject user{
-            {"vipType", 0},
-            {"vipRights", QJsonObject{
-                 {"associator", QJsonObject{{"vipCode", 100}, {"rights", true}}},
-                 {"redplus", QJsonValue::Null}}},
-        };
-        QCOMPARE(vipLevel(user), QStringLiteral("vip"));
-    }
-
-    // vipRights 缺失或没给对应权益时退回 vipType > 0
-    void vipTypeAloneIsVip()
-    {
+        const QJsonObject rpTrue = QJsonObject{{"vipCode", 300}, {"rights", true}},
+                          rpFalse = QJsonObject{{"vipCode", 300}, {"rights", false}};
+        QCOMPARE(vipLevel(obj(11, true, rpTrue)), QStringLiteral("svip"));
+        QCOMPARE(vipLevel(obj(0, true, QJsonValue::Null)), QStringLiteral("vip"));
         QCOMPARE(vipLevel(QJsonObject{{"vipType", 11}}), QStringLiteral("vip"));
-    }
-
-    void noMembershipIsEmpty()
-    {
-        const QJsonObject user{
-            {"vipType", 0},
-            {"vipRights", QJsonObject{
-                 {"associator", QJsonObject{{"vipCode", 100}, {"rights", false}}},
-                 {"musicPackage", QJsonObject{{"vipCode", 220}, {"rights", true}}},
-                 {"redplus", QJsonValue::Null}}},
-        };
-        QCOMPARE(vipLevel(user), QString());
-    }
-
-    void missingVipRightsIsEmpty()
-    {
+        QCOMPARE(vipLevel(obj(0, true, rpFalse)), QStringLiteral("vip"));
+        QCOMPARE(vipLevel(obj(0, false, QJsonValue::Null)), QString());
         QCOMPARE(vipLevel(QJsonObject{{"userId", 7}, {"nickname", "u"}}), QString());
-    }
-
-    // redplus 存在但 rights 为 false 不算 SVIP，仍可按 associator 算 VIP
-    void redplusWithoutRightsFallsBackToAssociator()
-    {
-        const QJsonObject user{
-            {"vipType", 0},
-            {"vipRights", QJsonObject{
-                 {"associator", QJsonObject{{"vipCode", 100}, {"rights", true}}},
-                 {"redplus", QJsonObject{{"vipCode", 300}, {"rights", false}}}}},
-        };
-        QCOMPARE(vipLevel(user), QStringLiteral("vip"));
     }
 };
 

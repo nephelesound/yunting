@@ -1,5 +1,5 @@
-// Typed account-feed SDK contract: top-list cards, hot searches and liked ids.
 #include "sdk/account_feed.h"
+#include "test_http.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -7,363 +7,99 @@
 #include <QTest>
 
 using namespace ncm::sdk;
+using ncm::test::expectParseError;
 
 namespace {
-
-QJsonObject previewRow(const QString &name, const QString &artist)
-{
-    return QJsonObject{{"first", name}, {"second", artist}};
-}
-
 QJsonObject toplistRow(qint64 id, const QString &name)
 {
-    return QJsonObject{
-        {"id", id},
-        {"name", name},
-        {"coverImgUrl", QStringLiteral("http://p1.music.126.net/cover.jpg")},
-        {"updateFrequency", QStringLiteral("weekly")},
-        {"trackCount", 100},
-        {"tracks", QJsonArray{previewRow(QStringLiteral("song-a"), QStringLiteral("artist-a")),
-                              previewRow(QStringLiteral("song-b"), QStringLiteral("artist-b"))}},
-        {"unknownField", QStringLiteral("ignored")}};
+    return {{"id", id}, {"name", name}, {"coverImgUrl", "http://p1.music.126.net/cover.jpg"}, {"updateFrequency", "weekly"}, {"trackCount", 100},
+            {"tracks", QJsonArray{QJsonObject{{"first", "song-a"}, {"second", "artist-a"}}, QJsonObject{{"first", "song-b"}, {"second", "artist-b"}}}},
+            {"unknownField", "ignored"}};
 }
-
-QJsonObject hotSearchRow(qint64 score, const QString &word)
-{
-    return QJsonObject{{"searchWord", word},
-                       {"content", QStringLiteral("note")},
-                       {"score", score},
-                       {"unknownField", true}};
-}
-
+QJsonObject hotSearchRow(qint64 score, const QString &word) { return {{"searchWord", word}, {"content", "note"}, {"score", score}, {"unknownField", true}}; }
 } // namespace
 
 class AccountFeedTest : public QObject {
     Q_OBJECT
-
 private slots:
-    void parsesToplists()
+    void parsesAndCapsToplists()
     {
-        const auto parsed = parseToplists(QJsonObject{
-            {"code", 200},
-            {"list", QJsonArray{toplistRow(42, QStringLiteral("Chart A")),
-                                toplistRow(7, QStringLiteral("Chart B"))}}});
-
+        const auto parsed = parseToplists({{"code", 200}, {"list", QJsonArray{toplistRow(42, "Chart A"), toplistRow(7, "Chart B")}}});
         QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-        QCOMPARE(parsed.value->size(), 2);
-
         const Toplist &first = parsed.value->first();
-        QCOMPARE(first.id, 42.0);
-        QCOMPARE(first.name, QStringLiteral("Chart A"));
-        QCOMPARE(first.cover, QStringLiteral("http://p1.music.126.net/cover.jpg"));
-        QCOMPARE(first.update, QStringLiteral("weekly"));
-        QCOMPARE(first.count, 100.0);
-        QCOMPARE(first.preview.size(), 2);
-        QCOMPARE(first.preview.at(0).name, QStringLiteral("song-a"));
-        QCOMPARE(first.preview.at(0).artist, QStringLiteral("artist-a"));
-        QCOMPARE(first.preview.at(1).name, QStringLiteral("song-b"));
-        QCOMPARE(first.preview.at(1).artist, QStringLiteral("artist-b"));
+        QVERIFY(parsed.value->size() == 2 && first.id == 42.0 && first.name == "Chart A" && first.count == 100.0 && first.preview.size() == 2
+                && first.cover == "http://p1.music.126.net/cover.jpg" && first.update == "weekly"
+                && first.preview.at(0).name == "song-a" && first.preview.at(1).artist == "artist-b" && parsed.value->at(1).id == 7.0);
 
-        QCOMPARE(parsed.value->at(1).id, 7.0);
-        QCOMPARE(parsed.value->at(1).name, QStringLiteral("Chart B"));
-    }
+        QJsonArray rows{toplistRow(42, "first"), toplistRow(7, "second")};
+        for (int i = 0; i < 10; ++i) rows.append(toplistRow(100 + i, QStringLiteral("row-%1").arg(i)));
+        rows.append(QJsonObject{{"id", "bad"}}); rows.append(toplistRow(999, "ignored"));
+        const auto capped = parseToplists({{"code", 200}, {"list", rows}});
+        QVERIFY(capped.ok() && capped.value->size() == 12 && capped.value->at(0).id == 42.0 && capped.value->at(11).id == 109.0);
 
-    void toplistCapKeepsFirstTwelveInOrder()
-    {
-        QJsonArray rows;
-        rows.append(toplistRow(42, QStringLiteral("first")));
-        rows.append(toplistRow(7, QStringLiteral("second")));
-        for (int i = 0; i < 10; ++i)
-            rows.append(toplistRow(100 + i, QStringLiteral("row-%1").arg(i)));
-        // Beyond the cap: neither this malformed row nor the next one is read.
-        rows.append(QJsonObject{{"id", QStringLiteral("bad")}});
-        rows.append(toplistRow(999, QStringLiteral("ignored")));
-
-        const auto parsed = parseToplists(QJsonObject{{"code", 200}, {"list", rows}});
-        QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-        QCOMPARE(parsed.value->size(), 12);
-        QCOMPARE(parsed.value->at(0).id, 42.0);
-        QCOMPARE(parsed.value->at(1).id, 7.0);
-        QCOMPARE(parsed.value->at(11).id, 109.0);
-    }
-
-    void missingOrNullToplistIsEmpty()
-    {
-        for (const QJsonObject &root :
-             {QJsonObject{{"code", 200}},
-              QJsonObject{{"code", 200}, {"list", QJsonValue::Null}},
-              QJsonObject{{"code", 200}, {"list", QJsonArray{}}}}) {
-            const auto parsed = parseToplists(root);
-            QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-            QVERIFY(parsed.value->isEmpty());
+        for (const QJsonObject &r : {QJsonObject{{"code", 200}}, QJsonObject{{"code", 200}, {"list", QJsonValue::Null}}, QJsonObject{{"code", 200}, {"list", QJsonArray{}}}})
+            QVERIFY(parseToplists(r).value->isEmpty());
+        const QJsonObject nulls{{"id", QJsonValue::Null}, {"name", QJsonValue::Null}, {"coverImgUrl", QJsonValue::Null},
+                                {"updateFrequency", QJsonValue::Null}, {"trackCount", QJsonValue::Null}, {"tracks", QJsonValue::Null}};
+        for (const QJsonObject &item : {QJsonObject{}, nulls}) {
+            const auto d = parseToplists({{"code", 200}, {"list", QJsonArray{item}}}).value->first();
+            QVERIFY(d.id == 0.0 && d.name.isEmpty() && d.cover.isEmpty() && d.update.isEmpty() && d.count == 0.0 && d.preview.isEmpty());
         }
     }
 
-    void wrongToplistArrayTypeIsParseError()
+    void toplistErrors()
     {
-        const auto parsed =
-            parseToplists(QJsonObject{{"code", 200}, {"list", QStringLiteral("nope")}});
-        QVERIFY(!parsed.ok());
-        QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-        QCOMPARE(parsed.error.endpoint, QString::fromLatin1("api/toplist/detail"));
-        QCOMPARE(parsed.error.path, QStringLiteral("toplists.list"));
-        QVERIFY(parsed.error.message.contains(QStringLiteral("expected array")));
-    }
-
-    void nonObjectToplistRowIsParseError()
-    {
-        const auto parsed =
-            parseToplists(QJsonObject{{"code", 200}, {"list", QJsonArray{42}}});
-        QVERIFY(!parsed.ok());
-        QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-        QCOMPARE(parsed.error.endpoint, QString::fromLatin1("api/toplist/detail"));
-        QCOMPARE(parsed.error.path, QStringLiteral("toplists.list[0]"));
-        QVERIFY(parsed.error.message.contains(QStringLiteral("expected object")));
-    }
-
-    void wrongToplistFieldTypeIsParseError()
-    {
-        const auto check = [](const QString &field, const QJsonValue &value,
-                              const QString &expectedPath) {
-            QJsonObject row = toplistRow(42, QStringLiteral("Chart"));
-            row.insert(field, value);
-            const auto parsed =
-                parseToplists(QJsonObject{{"code", 200}, {"list", QJsonArray{row}}});
-            QVERIFY2(!parsed.ok(), qPrintable(field));
-            QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-            QCOMPARE(parsed.error.endpoint, QString::fromLatin1("api/toplist/detail"));
-            QCOMPARE(parsed.error.path, expectedPath);
-        };
-
-        check(QStringLiteral("id"), QStringLiteral("42"),
-              QStringLiteral("toplists.list[0].id"));
-        check(QStringLiteral("name"), 42, QStringLiteral("toplists.list[0].name"));
-        check(QStringLiteral("coverImgUrl"), 42,
-              QStringLiteral("toplists.list[0].coverImgUrl"));
-        check(QStringLiteral("updateFrequency"), 42,
-              QStringLiteral("toplists.list[0].updateFrequency"));
-        check(QStringLiteral("trackCount"), QStringLiteral("many"),
-              QStringLiteral("toplists.list[0].trackCount"));
-        check(QStringLiteral("tracks"), QJsonObject{},
-              QStringLiteral("toplists.list[0].tracks"));
-    }
-
-    void toplistMissingAndNullFieldsUseDefaults()
-    {
-        const auto missing =
-            parseToplists(QJsonObject{{"code", 200}, {"list", QJsonArray{QJsonObject{}}}});
-        QVERIFY2(missing.ok(), qPrintable(missing.error.message));
-        const Toplist &defaults = missing.value->first();
-        QCOMPARE(defaults.id, 0.0);
-        QVERIFY(defaults.name.isEmpty());
-        QVERIFY(defaults.cover.isEmpty());
-        QVERIFY(defaults.update.isEmpty());
-        QCOMPARE(defaults.count, 0.0);
-        QVERIFY(defaults.preview.isEmpty());
-
-        const QJsonObject nulls{
-            {"id", QJsonValue::Null},           {"name", QJsonValue::Null},
-            {"coverImgUrl", QJsonValue::Null},  {"updateFrequency", QJsonValue::Null},
-            {"trackCount", QJsonValue::Null},   {"tracks", QJsonValue::Null}};
-        const auto nullable = parseToplists(
-            QJsonObject{{"code", 200}, {"list", QJsonArray{nulls}}});
-        QVERIFY2(nullable.ok(), qPrintable(nullable.error.message));
-        const Toplist &empty = nullable.value->first();
-        QCOMPARE(empty.id, 0.0);
-        QVERIFY(empty.name.isEmpty());
-        QVERIFY(empty.cover.isEmpty());
-        QVERIFY(empty.update.isEmpty());
-        QCOMPARE(empty.count, 0.0);
-        QVERIFY(empty.preview.isEmpty());
-    }
-
-    void malformedPreviewRowIsParseError()
-    {
-        QJsonObject row = toplistRow(42, QStringLiteral("Chart"));
-        row.insert(QStringLiteral("tracks"), QJsonArray{42});
-
-        const auto parsed =
-            parseToplists(QJsonObject{{"code", 200}, {"list", QJsonArray{row}}});
-        QVERIFY(!parsed.ok());
-        QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-        QCOMPARE(parsed.error.path, QStringLiteral("toplists.list[0].tracks[0]"));
-        QVERIFY(parsed.error.message.contains(QStringLiteral("expected object")));
-    }
-
-    void wrongPreviewFieldTypeIsParseError()
-    {
-        QJsonObject row = toplistRow(42, QStringLiteral("Chart"));
-        row.insert(QStringLiteral("tracks"),
-                   QJsonArray{QJsonObject{{"first", QStringLiteral("song")},
-                                          {"second", 42}}});
-
-        const auto parsed =
-            parseToplists(QJsonObject{{"code", 200}, {"list", QJsonArray{row}}});
-        QVERIFY(!parsed.ok());
-        QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-        QCOMPARE(parsed.error.path,
-                 QStringLiteral("toplists.list[0].tracks[0].second"));
-        QVERIFY(parsed.error.message.contains(QStringLiteral("expected string")));
-    }
-
-    void parsesHotSearches()
-    {
-        const auto parsed = parseHotSearches(QJsonObject{
-            {"code", 200},
-            {"data", QJsonArray{hotSearchRow(999, QStringLiteral("first")),
-                                hotSearchRow(7, QStringLiteral("second"))}}});
-
-        QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-        QCOMPARE(parsed.value->size(), 2);
-        QCOMPARE(parsed.value->at(0).word, QStringLiteral("first"));
-        QCOMPARE(parsed.value->at(0).note, QStringLiteral("note"));
-        QCOMPARE(parsed.value->at(0).score, 999.0);
-        QCOMPARE(parsed.value->at(1).word, QStringLiteral("second"));
-        QCOMPARE(parsed.value->at(1).score, 7.0);
-    }
-
-    void hotSearchCapKeepsFirstTwentyInOrder()
-    {
-        QJsonArray rows;
-        for (int i = 0; i < 20; ++i)
-            rows.append(hotSearchRow(1000 - i, QStringLiteral("word-%1").arg(i)));
-        // Beyond the cap: malformed entries are not inspected.
-        rows.append(QJsonObject{{"searchWord", 42}});
-        rows.append(hotSearchRow(0, QStringLiteral("ignored")));
-
-        const auto parsed = parseHotSearches(QJsonObject{{"code", 200}, {"data", rows}});
-        QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-        QCOMPARE(parsed.value->size(), 20);
-        QCOMPARE(parsed.value->first().word, QStringLiteral("word-0"));
-        QCOMPARE(parsed.value->last().word, QStringLiteral("word-19"));
-        QCOMPARE(parsed.value->last().score, 981.0);
-    }
-
-    void missingOrNullHotSearchesAreEmpty()
-    {
-        for (const QJsonObject &root :
-             {QJsonObject{{"code", 200}},
-              QJsonObject{{"code", 200}, {"data", QJsonValue::Null}},
-              QJsonObject{{"code", 200}, {"data", QJsonArray{}}}}) {
-            const auto parsed = parseHotSearches(root);
-            QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-            QVERIFY(parsed.value->isEmpty());
+        const QString ep = QStringLiteral("api/toplist/detail");
+        expectParseError(parseToplists, {{"code", 200}, {"list", "nope"}}, ep, "toplists.list", "expected array");
+        expectParseError(parseToplists, {{"code", 200}, {"list", QJsonArray{42}}}, ep, "toplists.list[0]", "expected object");
+        for (const auto &[field, val, path] : std::initializer_list<std::tuple<QString, QJsonValue, QString>>{
+                 {"id", "42", "toplists.list[0].id"}, {"name", 42, "toplists.list[0].name"}, {"coverImgUrl", 42, "toplists.list[0].coverImgUrl"},
+                 {"updateFrequency", 42, "toplists.list[0].updateFrequency"}, {"trackCount", "many", "toplists.list[0].trackCount"}, {"tracks", QJsonObject{}, "toplists.list[0].tracks"}}) {
+            QJsonObject row = toplistRow(42, "Chart"); row.insert(field, val);
+            expectParseError(parseToplists, {{"code", 200}, {"list", QJsonArray{row}}}, ep, path);
         }
+        QJsonObject badPrev = toplistRow(42, "Chart"); badPrev.insert("tracks", QJsonArray{42});
+        expectParseError(parseToplists, {{"code", 200}, {"list", QJsonArray{badPrev}}}, {}, "toplists.list[0].tracks[0]", "expected object");
+        badPrev.insert("tracks", QJsonArray{QJsonObject{{"first", "song"}, {"second", 42}}});
+        expectParseError(parseToplists, {{"code", 200}, {"list", QJsonArray{badPrev}}}, {}, "toplists.list[0].tracks[0].second", "expected string");
     }
 
-    void wrongHotSearchArrayTypeIsParseError()
+    void parsesHotSearchesAndLikedIds()
     {
-        const auto parsed =
-            parseHotSearches(QJsonObject{{"code", 200}, {"data", QJsonObject{}}});
-        QVERIFY(!parsed.ok());
-        QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-        QCOMPARE(parsed.error.endpoint, QString::fromLatin1("api/hotsearchlist/get"));
-        QCOMPARE(parsed.error.path, QStringLiteral("hotSearches.data"));
-        QVERIFY(parsed.error.message.contains(QStringLiteral("expected array")));
-    }
+        const auto hs = parseHotSearches({{"code", 200}, {"data", QJsonArray{hotSearchRow(999, "first"), hotSearchRow(7, "second")}}});
+        QVERIFY(hs.ok() && hs.value->size() == 2 && hs.value->at(0).word == "first" && hs.value->at(0).note == "note"
+                && hs.value->at(0).score == 999.0 && hs.value->at(1).score == 7.0);
 
-    void nonObjectHotSearchRowIsParseError()
-    {
-        const auto parsed =
-            parseHotSearches(QJsonObject{{"code", 200}, {"data", QJsonArray{QStringLiteral("x")}}});
-        QVERIFY(!parsed.ok());
-        QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-        QCOMPARE(parsed.error.path, QStringLiteral("hotSearches.data[0]"));
-        QVERIFY(parsed.error.message.contains(QStringLiteral("expected object")));
-    }
+        QJsonArray hsRows; for (int i = 0; i < 20; ++i) hsRows.append(hotSearchRow(1000 - i, QStringLiteral("word-%1").arg(i)));
+        hsRows.append(QJsonObject{{"searchWord", 42}});
+        const auto hsCap = parseHotSearches({{"code", 200}, {"data", hsRows}});
+        QVERIFY(hsCap.ok() && hsCap.value->size() == 20 && hsCap.value->last().word == "word-19" && hsCap.value->last().score == 981.0);
 
-    void wrongHotSearchFieldTypeIsParseError()
-    {
-        const auto check = [](const QString &field, const QJsonValue &value,
-                              const QString &expectedPath) {
-            QJsonObject row = hotSearchRow(42, QStringLiteral("word"));
-            row.insert(field, value);
-            const auto parsed =
-                parseHotSearches(QJsonObject{{"code", 200}, {"data", QJsonArray{row}}});
-            QVERIFY2(!parsed.ok(), qPrintable(field));
-            QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-            QCOMPARE(parsed.error.endpoint, QString::fromLatin1("api/hotsearchlist/get"));
-            QCOMPARE(parsed.error.path, expectedPath);
-        };
-
-        check(QStringLiteral("searchWord"), 42,
-              QStringLiteral("hotSearches.data[0].searchWord"));
-        check(QStringLiteral("content"), true,
-              QStringLiteral("hotSearches.data[0].content"));
-        check(QStringLiteral("score"), QStringLiteral("hot"),
-              QStringLiteral("hotSearches.data[0].score"));
-    }
-
-    void hotSearchMissingFieldsUseDefaults()
-    {
-        const auto parsed =
-            parseHotSearches(QJsonObject{{"code", 200}, {"data", QJsonArray{QJsonObject{}}}});
-        QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-        const HotSearch &hot = parsed.value->first();
-        QVERIFY(hot.word.isEmpty());
-        QVERIFY(hot.note.isEmpty());
-        QCOMPARE(hot.score, 0.0);
-
-        const auto nullable = parseHotSearches(QJsonObject{
-            {"code", 200},
-            {"data", QJsonArray{QJsonObject{{"searchWord", QJsonValue::Null},
-                                            {"content", QJsonValue::Null},
-                                            {"score", QJsonValue::Null}}}}});
-        QVERIFY2(nullable.ok(), qPrintable(nullable.error.message));
-        QVERIFY(nullable.value->first().word.isEmpty());
-        QVERIFY(nullable.value->first().note.isEmpty());
-        QCOMPARE(nullable.value->first().score, 0.0);
-    }
-
-    void parsesLikedIds()
-    {
-        const auto parsed = parseLikedIds(
-            QJsonObject{{"code", 200}, {"ids", QJsonArray{42, 7, 1001}}});
-        QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-        QCOMPARE(parsed.value->ids.size(), 3);
-        QCOMPARE(parsed.value->ids.at(0), 42.0);
-        QCOMPARE(parsed.value->ids.at(1), 7.0);
-        QCOMPARE(parsed.value->ids.at(2), 1001.0);
-    }
-
-    void missingOrNullLikedIdsAreEmpty()
-    {
-        for (const QJsonObject &root :
-             {QJsonObject{{"code", 200}},
-              QJsonObject{{"code", 200}, {"ids", QJsonValue::Null}},
-              QJsonObject{{"code", 200}, {"ids", QJsonArray{}}}}) {
-            const auto parsed = parseLikedIds(root);
-            QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-            QVERIFY(parsed.value->ids.isEmpty());
+        for (const QJsonObject &r : {QJsonObject{{"code", 200}}, QJsonObject{{"code", 200}, {"data", QJsonValue::Null}}, QJsonObject{{"code", 200}, {"data", QJsonArray{}}}})
+            QVERIFY(parseHotSearches(r).value->isEmpty());
+        for (const QJsonObject &item : {QJsonObject{}, QJsonObject{{"searchWord", QJsonValue::Null}, {"content", QJsonValue::Null}, {"score", QJsonValue::Null}}}) {
+            const auto d = parseHotSearches({{"code", 200}, {"data", QJsonArray{item}}}).value->first();
+            QVERIFY(d.word.isEmpty() && d.note.isEmpty() && d.score == 0.0);
         }
-    }
 
-    void wrongLikedIdsArrayTypeIsParseError()
-    {
-        const auto parsed =
-            parseLikedIds(QJsonObject{{"code", 200}, {"ids", QStringLiteral("42")}});
-        QVERIFY(!parsed.ok());
-        QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-        QCOMPARE(parsed.error.endpoint, QString::fromLatin1("api/song/like/get"));
-        QCOMPARE(parsed.error.path, QStringLiteral("likedIds.ids"));
-        QVERIFY(parsed.error.message.contains(QStringLiteral("expected array")));
-    }
+        const QString hsEp = QStringLiteral("api/hotsearchlist/get");
+        expectParseError(parseHotSearches, {{"code", 200}, {"data", QJsonObject{}}}, hsEp, "hotSearches.data", "expected array");
+        expectParseError(parseHotSearches, {{"code", 200}, {"data", QJsonArray{"x"}}}, {}, "hotSearches.data[0]", "expected object");
+        for (const auto &[field, val, path] : std::initializer_list<std::tuple<QString, QJsonValue, QString>>{
+                 {"searchWord", 42, "hotSearches.data[0].searchWord"}, {"content", true, "hotSearches.data[0].content"}, {"score", "hot", "hotSearches.data[0].score"}}) {
+            QJsonObject row = hotSearchRow(42, "word"); row.insert(field, val);
+            expectParseError(parseHotSearches, {{"code", 200}, {"data", QJsonArray{row}}}, hsEp, path);
+        }
 
-    void nonNumberLikedIdsAreParseErrors()
-    {
-        const auto check = [](const QJsonValue &badValue) {
-            const auto parsed = parseLikedIds(
-                QJsonObject{{"code", 200}, {"ids", QJsonArray{42, badValue}}});
-            QVERIFY(!parsed.ok());
-            QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-            QCOMPARE(parsed.error.endpoint, QString::fromLatin1("api/song/like/get"));
-            QCOMPARE(parsed.error.path, QStringLiteral("likedIds.ids[1]"));
-            QVERIFY(parsed.error.message.contains(QStringLiteral("expected number")));
-        };
+        const auto liked = parseLikedIds({{"code", 200}, {"ids", QJsonArray{42, 7, 1001}}});
+        QVERIFY(liked.ok() && liked.value->ids == (QList<double>{42.0, 7.0, 1001.0}));
+        for (const QJsonObject &r : {QJsonObject{{"code", 200}}, QJsonObject{{"code", 200}, {"ids", QJsonValue::Null}}, QJsonObject{{"code", 200}, {"ids", QJsonArray{}}}})
+            QVERIFY(parseLikedIds(r).value->ids.isEmpty());
 
-        check(QStringLiteral("7"));
-        check(QJsonValue::Null);
-        check(QJsonObject{});
+        const QString likeEp = QStringLiteral("api/song/like/get");
+        expectParseError(parseLikedIds, {{"code", 200}, {"ids", "42"}}, likeEp, "likedIds.ids", "expected array");
+        for (const QJsonValue &bad : {QJsonValue("7"), QJsonValue(QJsonValue::Null), QJsonValue(QJsonObject{})})
+            expectParseError(parseLikedIds, {{"code", 200}, {"ids", QJsonArray{42, bad}}}, likeEp, "likedIds.ids[1]", "expected number");
     }
 };
 

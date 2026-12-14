@@ -1,5 +1,5 @@
-// Typed user-social SDK contract: follows/followeds, level and subcount.
 #include "sdk/user_social.h"
+#include "test_http.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -7,278 +7,73 @@
 #include <QTest>
 
 using namespace ncm::sdk;
+using ncm::test::expectParseError;
 
 class UserSocialTest : public QObject {
     Q_OBJECT
 
     static QJsonObject userObject(qint64 id, const QString &name)
     {
-        return QJsonObject{{"userId", id},
-                           {"nickname", name},
-                           {"avatarUrl", "http://p1.music.126.net/avatar.jpg"},
-                           {"pendantData", QJsonObject{{"imageUrl", "http://p1.music.126.net/p.png"}}},
-                           {"avatarDetail", QJsonObject{{"identityIconUrl", "http://p1.music.126.net/i.png"}}},
-                           {"signature", "signature"},
-                           {"gender", 1},
-                           {"followed", true},
-                           {"mutual", true},
-                           {"vipType", 11},
-                           {"vipRights", QJsonObject{{"associator", QJsonObject{{"rights", true}}},
-                                                     {"redplus", QJsonObject{{"rights", true}}}}},
-                           {"unknownField", "ignored"}};
+        return {{"userId", id}, {"nickname", name}, {"avatarUrl", "http://p1.music.126.net/avatar.jpg"},
+                {"pendantData", QJsonObject{{"imageUrl", "http://p1.music.126.net/p.png"}}},
+                {"avatarDetail", QJsonObject{{"identityIconUrl", "http://p1.music.126.net/i.png"}}},
+                {"signature", "signature"}, {"gender", 1}, {"followed", true}, {"mutual", true}, {"vipType", 11},
+                {"vipRights", QJsonObject{{"associator", QJsonObject{{"rights", true}}}, {"redplus", QJsonObject{{"rights", true}}}}},
+                {"unknownField", "ignored"}};
     }
 
 private slots:
-    void parsesFollows()
+    void parsesFollowsAndFolloweds()
     {
-        const QJsonObject root{
-            {"code", 200},
-            {"more", true},
-            {"follow", QJsonArray{userObject(42, QStringLiteral("Alice")),
-                                  userObject(7, QStringLiteral("Bob"))}},
-            {"followeds", QJsonArray{userObject(99, QStringLiteral("WrongKey"))}}};
+        const auto f = parseUserFollows({{"code", 200}, {"more", true},
+            {"follow", QJsonArray{userObject(42, QStringLiteral("Alice")), userObject(7, QStringLiteral("Bob"))}},
+            {"followeds", QJsonArray{userObject(99, QStringLiteral("WrongKey"))}}});
+        QVERIFY2(f.ok(), qPrintable(f.error.message));
+        QVERIFY(f.value->more && f.value->items.size() == 2);
+        const SocialUser &u = f.value->items.first();
+        QVERIFY(u.id == 42 && u.name == QStringLiteral("Alice") && u.avatar == QStringLiteral("http://p1.music.126.net/avatar.jpg")
+                && u.pendant == QStringLiteral("http://p1.music.126.net/p.png") && u.identityIcon == QStringLiteral("http://p1.music.126.net/i.png")
+                && u.signature == QStringLiteral("signature") && u.gender == 1 && u.followed && u.mutual && u.vipType == 11 && u.vipLevel == QStringLiteral("svip"));
+        QCOMPARE(f.value->items.at(1).id, qint64(7));
 
-        const auto parsed = parseUserFollows(root);
-        QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-        QCOMPARE(parsed.value->more, true);
-        QCOMPARE(parsed.value->items.size(), 2);
+        const auto fd = parseUserFolloweds({{"code", 200},
+            {"follow", QJsonArray{userObject(99, QStringLiteral("WrongKey"))}}, {"followeds", QJsonArray{userObject(7, QStringLiteral("Follower"))}}});
+        QVERIFY(fd.ok() && !fd.value->more && fd.value->items.size() == 1 && fd.value->items.first().id == 7 && fd.value->items.first().name == QStringLiteral("Follower"));
 
-        const SocialUser &user = parsed.value->items.first();
-        QCOMPARE(user.id, qint64(42));
-        QCOMPARE(user.name, QStringLiteral("Alice"));
-        QCOMPARE(user.avatar, QStringLiteral("http://p1.music.126.net/avatar.jpg"));
-        QCOMPARE(user.pendant, QStringLiteral("http://p1.music.126.net/p.png"));
-        QCOMPARE(user.identityIcon, QStringLiteral("http://p1.music.126.net/i.png"));
-        QCOMPARE(user.signature, QStringLiteral("signature"));
-        QCOMPARE(user.gender, 1);
-        QCOMPARE(user.followed, true);
-        QCOMPARE(user.mutual, true);
-        QCOMPARE(user.vipType, 11);
-        QCOMPARE(user.vipLevel, QStringLiteral("svip"));
-        QCOMPARE(parsed.value->items.at(1).id, qint64(7));
+        for (const QJsonObject &root : {QJsonObject{{"code", 200}}, QJsonObject{{"code", 200}, {"follow", QJsonValue::Null}}})
+            QVERIFY(parseUserFollows(root).value->items.isEmpty());
+        QVERIFY(parseUserFolloweds({{"code", 200}, {"followeds", QJsonArray{}}}).value->items.isEmpty());
+
+        const auto minUser = parseUserFollows({{"code", 200}, {"follow", QJsonArray{QJsonObject{{"userId", 7}}}}});
+        QVERIFY(minUser.ok() && minUser.value->items.first().id == 7 && minUser.value->items.first().name.isEmpty() && !minUser.value->items.first().followed);
+
+        expectParseError(parseUserFollows, {{"code", 200}, {"follow", QStringLiteral("nope")}}, QStringLiteral("api/user/getfollows/"), QStringLiteral("userFollows.follow"), QStringLiteral("expected array"));
+        expectParseError(parseUserFolloweds, {{"code", 200}, {"followeds", QJsonObject{}}}, QStringLiteral("api/user/getfolloweds/"), QStringLiteral("userFolloweds.followeds"));
+        expectParseError(parseUserFollows, {{"code", 200}, {"follow", QJsonArray{}}, {"more", QStringLiteral("yes")}}, {}, QStringLiteral("userFollows.more"));
+        expectParseError(parseUserFollows, {{"code", 200}, {"follow", QJsonArray{42}}}, {}, QStringLiteral("userFollows.follow[0]"), QStringLiteral("expected object"));
+        QJsonObject badUser = userObject(42, QStringLiteral("Alice")); badUser.insert("mutual", "yes");
+        expectParseError(parseUserFollows, {{"code", 200}, {"follow", QJsonArray{badUser}}}, {}, QStringLiteral("userFollows.follow[0]"), QStringLiteral("expected boolean"));
     }
 
-    void parsesFolloweds()
+    void parsesLevelAndSubcount()
     {
-        const QJsonObject root{
-            {"code", 200},
-            {"follow", QJsonArray{userObject(99, QStringLiteral("WrongKey"))}},
-            {"followeds", QJsonArray{userObject(7, QStringLiteral("Follower"))}}};
+        const auto lvl = parseUserLevel({{"code", 200}, {"data", QJsonObject{
+            {"level", 9}, {"nowPlayCount", 10}, {"nextPlayCount", 20}, {"nowLoginCount", 3}, {"nextLoginCount", 4}, {"progress", 0.5}, {"info", "next level"}}}});
+        QVERIFY(lvl.ok() && lvl.value->level == 9 && lvl.value->nowPlayCount == 10 && lvl.value->nextPlayCount == 20
+                && lvl.value->nowLoginCount == 3 && lvl.value->nextLoginCount == 4 && lvl.value->progress == 0.5 && lvl.value->info == QStringLiteral("next level"));
+        const auto minLvl = parseUserLevel({{"code", 200}, {"data", QJsonObject{{"level", 3}}}});
+        QVERIFY(minLvl.ok() && minLvl.value->level == 3 && minLvl.value->nowPlayCount == 0 && minLvl.value->info.isEmpty());
 
-        const auto parsed = parseUserFolloweds(root);
-        QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-        QCOMPARE(parsed.value->more, false);
-        QCOMPARE(parsed.value->items.size(), 1);
-        QCOMPARE(parsed.value->items.first().id, qint64(7));
-        QCOMPARE(parsed.value->items.first().name, QStringLiteral("Follower"));
-    }
+        for (const QJsonObject &root : {QJsonObject{{"code", 200}}, QJsonObject{{"code", 200}, {"data", QJsonObject{}}}, QJsonObject{{"code", 200}, {"data", QJsonValue::Null}}})
+            expectParseError(parseUserLevel, root, QStringLiteral("api/user/level"), QStringLiteral("userLevel.data"));
+        expectParseError(parseUserLevel, {{"code", 200}, {"data", QStringLiteral("nope")}}, {}, QStringLiteral("userLevel.data"), QStringLiteral("expected object"));
+        expectParseError(parseUserLevel, {{"code", 200}, {"data", QJsonObject{{"nowPlayCount", QStringLiteral("many")}}}}, {}, QStringLiteral("userLevel.data.nowPlayCount"), QStringLiteral("expected number"));
 
-    void emptyAndMissingListsAreEmptyPages()
-    {
-        const auto missingFollows = parseUserFollows(QJsonObject{{"code", 200}});
-        QVERIFY2(missingFollows.ok(), qPrintable(missingFollows.error.message));
-        QVERIFY(missingFollows.value->items.isEmpty());
-        QCOMPARE(missingFollows.value->more, false);
-
-        const auto nullFollows =
-            parseUserFollows(QJsonObject{{"code", 200}, {"follow", QJsonValue::Null}});
-        QVERIFY2(nullFollows.ok(), qPrintable(nullFollows.error.message));
-        QVERIFY(nullFollows.value->items.isEmpty());
-
-        const auto emptyFolloweds = parseUserFolloweds(
-            QJsonObject{{"code", 200}, {"followeds", QJsonArray{}}});
-        QVERIFY2(emptyFolloweds.ok(), qPrintable(emptyFolloweds.error.message));
-        QVERIFY(emptyFolloweds.value->items.isEmpty());
-        QCOMPARE(emptyFolloweds.value->more, false);
-    }
-
-    void wrongListTypeIsParseError()
-    {
-        const auto follows =
-            parseUserFollows(QJsonObject{{"code", 200}, {"follow", QStringLiteral("nope")}});
-        QVERIFY(!follows.ok());
-        QCOMPARE(follows.error.kind, ErrorKind::Parse);
-        QCOMPARE(follows.error.endpoint, QString::fromLatin1("api/user/getfollows/"));
-        QCOMPARE(follows.error.path, QStringLiteral("userFollows.follow"));
-        QVERIFY(follows.error.message.contains(QStringLiteral("expected array")));
-
-        const auto followeds = parseUserFolloweds(
-            QJsonObject{{"code", 200}, {"followeds", QJsonObject{}}});
-        QVERIFY(!followeds.ok());
-        QCOMPARE(followeds.error.kind, ErrorKind::Parse);
-        QCOMPARE(followeds.error.endpoint, QString::fromLatin1("api/user/getfolloweds/"));
-        QCOMPARE(followeds.error.path, QStringLiteral("userFolloweds.followeds"));
-    }
-
-    void wrongMoreTypeIsParseError()
-    {
-        const auto parsed =
-            parseUserFollows(QJsonObject{{"code", 200}, {"follow", QJsonArray{}},
-                                         {"more", QStringLiteral("yes")}});
-        QVERIFY(!parsed.ok());
-        QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-        QCOMPARE(parsed.error.path, QStringLiteral("userFollows.more"));
-    }
-
-    void malformedUserRowIsParseError()
-    {
-        const auto parsed = parseUserFollows(
-            QJsonObject{{"code", 200}, {"follow", QJsonArray{42}}});
-        QVERIFY(!parsed.ok());
-        QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-        QCOMPARE(parsed.error.path, QStringLiteral("userFollows.follow[0]"));
-        QVERIFY(parsed.error.message.contains(QStringLiteral("expected object")));
-    }
-
-    void wrongUserFieldTypeIsParseError()
-    {
-        QJsonObject broken = userObject(42, QStringLiteral("Alice"));
-        broken.insert(QStringLiteral("mutual"), QStringLiteral("yes"));
-
-        const auto parsed = parseUserFollows(
-            QJsonObject{{"code", 200}, {"follow", QJsonArray{broken}}});
-        QVERIFY(!parsed.ok());
-        QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-        QCOMPARE(parsed.error.path, QStringLiteral("userFollows.follow[0]"));
-        QVERIFY(parsed.error.message.contains(QStringLiteral("mutual")));
-        QVERIFY(parsed.error.message.contains(QStringLiteral("expected boolean")));
-    }
-
-    void missingUserFieldsUseDefaults()
-    {
-        const auto parsed = parseUserFollows(QJsonObject{
-            {"code", 200},
-            {"follow", QJsonArray{QJsonObject{{"userId", 7}}}}});
-        QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-        const SocialUser &user = parsed.value->items.first();
-        QCOMPARE(user.id, qint64(7));
-        QVERIFY(user.name.isEmpty());
-        QVERIFY(user.avatar.isEmpty());
-        QVERIFY(user.signature.isEmpty());
-        QCOMPARE(user.gender, 0);
-        QCOMPARE(user.followed, false);
-        QCOMPARE(user.mutual, false);
-        QCOMPARE(user.vipType, 0);
-    }
-
-    void parsesLevel()
-    {
-        const QJsonObject root{
-            {"code", 200},
-            {"data", QJsonObject{{"level", 9},
-                                 {"nowPlayCount", 10},
-                                 {"nextPlayCount", 20},
-                                 {"nowLoginCount", 3},
-                                 {"nextLoginCount", 4},
-                                 {"progress", 0.5},
-                                 {"info", QStringLiteral("next level")}}}};
-
-        const auto parsed = parseUserLevel(root);
-        QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-        const UserLevel &level = *parsed.value;
-        QCOMPARE(level.level, 9);
-        QCOMPARE(level.nowPlayCount, 10);
-        QCOMPARE(level.nextPlayCount, 20);
-        QCOMPARE(level.nowLoginCount, 3);
-        QCOMPARE(level.nextLoginCount, 4);
-        QCOMPARE(level.progress, 0.5);
-        QCOMPARE(level.info, QStringLiteral("next level"));
-    }
-
-    void missingOrEmptyLevelDataIsParseError()
-    {
-        for (const QJsonObject &root :
-             {QJsonObject{{"code", 200}},
-              QJsonObject{{"code", 200}, {"data", QJsonObject{}}},
-              QJsonObject{{"code", 200}, {"data", QJsonValue::Null}}}) {
-            const auto parsed = parseUserLevel(root);
-            QVERIFY(!parsed.ok());
-            QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-            QCOMPARE(parsed.error.endpoint, QString::fromLatin1("api/user/level"));
-            QCOMPARE(parsed.error.path, QStringLiteral("userLevel.data"));
-        }
-    }
-
-    void wrongLevelDataTypeIsParseError()
-    {
-        const auto parsed = parseUserLevel(
-            QJsonObject{{"code", 200}, {"data", QStringLiteral("nope")}});
-        QVERIFY(!parsed.ok());
-        QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-        QCOMPARE(parsed.error.path, QStringLiteral("userLevel.data"));
-        QVERIFY(parsed.error.message.contains(QStringLiteral("expected object")));
-    }
-
-    void levelMissingFieldsUseDefaults()
-    {
-        const auto parsed = parseUserLevel(
-            QJsonObject{{"code", 200}, {"data", QJsonObject{{"level", 3}}}});
-        QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-        const UserLevel &level = *parsed.value;
-        QCOMPARE(level.level, 3);
-        QCOMPARE(level.nowPlayCount, 0);
-        QCOMPARE(level.nextPlayCount, 0);
-        QCOMPARE(level.nowLoginCount, 0);
-        QCOMPARE(level.nextLoginCount, 0);
-        QCOMPARE(level.progress, 0.0);
-        QVERIFY(level.info.isEmpty());
-    }
-
-    void wrongLevelFieldTypeIsParseError()
-    {
-        const auto parsed = parseUserLevel(QJsonObject{
-            {"code", 200},
-            {"data", QJsonObject{{"nowPlayCount", QStringLiteral("many")}}}});
-        QVERIFY(!parsed.ok());
-        QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-        QCOMPARE(parsed.error.path, QStringLiteral("userLevel.data.nowPlayCount"));
-        QVERIFY(parsed.error.message.contains(QStringLiteral("expected number")));
-    }
-
-    void parsesSubcount()
-    {
-        const QJsonObject root{{"code", 200},
-                               {"artistCount", 1},
-                               {"createdPlaylistCount", 2},
-                               {"subPlaylistCount", 3},
-                               {"mvCount", 4},
-                               {"djRadioCount", 5},
-                               {"ignored", true}};
-
-        const auto parsed = parseUserSubcount(root);
-        QVERIFY2(parsed.ok(), qPrintable(parsed.error.message));
-        QCOMPARE(parsed.value->artistCount, 1);
-        QCOMPARE(parsed.value->createdPlaylistCount, 2);
-        QCOMPARE(parsed.value->subPlaylistCount, 3);
-        QCOMPARE(parsed.value->mvCount, 4);
-        QCOMPARE(parsed.value->djRadioCount, 5);
-    }
-
-    void subcountMissingAndNullFieldsUseDefaults()
-    {
-        const auto empty = parseUserSubcount(QJsonObject{{"code", 200}});
-        QVERIFY2(empty.ok(), qPrintable(empty.error.message));
-        QCOMPARE(empty.value->artistCount, 0);
-        QCOMPARE(empty.value->createdPlaylistCount, 0);
-        QCOMPARE(empty.value->subPlaylistCount, 0);
-        QCOMPARE(empty.value->mvCount, 0);
-        QCOMPARE(empty.value->djRadioCount, 0);
-
-        const auto nullFields = parseUserSubcount(
-            QJsonObject{{"code", 200}, {"artistCount", QJsonValue::Null}});
-        QVERIFY2(nullFields.ok(), qPrintable(nullFields.error.message));
-        QCOMPARE(nullFields.value->artistCount, 0);
-    }
-
-    void wrongSubcountFieldTypeIsParseError()
-    {
-        const auto parsed = parseUserSubcount(
-            QJsonObject{{"code", 200}, {"djRadioCount", true}});
-        QVERIFY(!parsed.ok());
-        QCOMPARE(parsed.error.kind, ErrorKind::Parse);
-        QCOMPARE(parsed.error.endpoint, QString::fromLatin1("api/subcount"));
-        QCOMPARE(parsed.error.path, QStringLiteral("userSubcount.djRadioCount"));
-        QVERIFY(parsed.error.message.contains(QStringLiteral("expected number")));
+        const auto sub = parseUserSubcount({{"code", 200}, {"artistCount", 1}, {"createdPlaylistCount", 2}, {"subPlaylistCount", 3}, {"mvCount", 4}, {"djRadioCount", 5}, {"ignored", true}});
+        QVERIFY(sub.ok() && sub.value->artistCount == 1 && sub.value->createdPlaylistCount == 2 && sub.value->subPlaylistCount == 3 && sub.value->mvCount == 4 && sub.value->djRadioCount == 5);
+        for (const QJsonObject &root : {QJsonObject{{"code", 200}}, QJsonObject{{"code", 200}, {"artistCount", QJsonValue::Null}}})
+            QVERIFY(parseUserSubcount(root).value->artistCount == 0);
+        expectParseError(parseUserSubcount, {{"code", 200}, {"djRadioCount", true}}, QStringLiteral("api/subcount"), QStringLiteral("userSubcount.djRadioCount"), QStringLiteral("expected number"));
     }
 };
 

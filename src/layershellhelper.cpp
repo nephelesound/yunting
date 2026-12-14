@@ -67,21 +67,15 @@ LayerShellHelper::LayerShellHelper(QObject *parent)
 
 LayerShellHelper::~LayerShellHelper() = default;
 
-void LayerShellHelper::makeOverlay(QWindow *window, int anchors, int margin,
-                                   bool keyboardOnDemand, const QString &scope)
+void LayerShellHelper::makeOverlay(QWindow *window, int anchors, int margin, bool keyboardOnDemand, const QString &scope)
 {
-    if (!window)
-        return;
+    if (!window) return;
 #ifdef YUNTING_LAYERSHELL
-    // LayerShellQt 只在 Wayland 会话里有意义；X11 下保持普通窗口行为。
-    if (!onWayland())
-        return;
-
+    if (!onWayland()) return;
     window->setFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint);
     auto *layer = LayerShellQt::Window::get(window);
     layer->setLayer(LayerShellQt::Window::LayerOverlay);
-    layer->setAnchors(LayerShellQt::Window::Anchors(
-        LayerShellQt::Window::Anchors::fromInt(anchors)));
+    layer->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::Anchors::fromInt(anchors)));
     layer->setMargins(QMargins(margin, margin, margin, margin));
     layer->setExclusiveZone(-1);
     layer->setKeyboardInteractivity(keyboardOnDemand
@@ -91,49 +85,34 @@ void LayerShellHelper::makeOverlay(QWindow *window, int anchors, int margin,
     layer->setCloseOnDismissed(false);
     layer->setActivateOnShow(false);
 #else
-    Q_UNUSED(anchors);
-    Q_UNUSED(margin);
-    Q_UNUSED(keyboardOnDemand);
-    Q_UNUSED(scope);
+    Q_UNUSED(anchors); Q_UNUSED(margin); Q_UNUSED(keyboardOnDemand); Q_UNUSED(scope);
 #endif
 }
 
 void LayerShellHelper::placeOverlay(QWindow *window, int anchors, int left, int top, int right, int bottom)
 {
-    if (!window)
-        return;
+    if (!window) return;
 #ifdef YUNTING_LAYERSHELL
-    if (!onWayland())
-        return;
+    if (!onWayland()) return;
     auto *layer = LayerShellQt::Window::get(window);
     layer->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::Anchors::fromInt(anchors)));
     layer->setMargins(QMargins(left, top, right, bottom));
-    // 边距要等窗口下一次提交才生效，LayerShellQt 自己不提交：画一帧，否则拖动时内容不变的窗口不跟手
-    if (auto *quick = qobject_cast<QQuickWindow *>(window))
-        quick->update();
-    else
-        window->requestUpdate();
+    // 拖动时需主动请求提交新帧
+    if (auto *quick = qobject_cast<QQuickWindow *>(window)) quick->update();
+    else window->requestUpdate();
 #else
-    Q_UNUSED(anchors);
-    Q_UNUSED(left);
-    Q_UNUSED(top);
-    Q_UNUSED(right);
-    Q_UNUSED(bottom);
+    Q_UNUSED(anchors); Q_UNUSED(left); Q_UNUSED(top); Q_UNUSED(right); Q_UNUSED(bottom);
 #endif
 }
 
 bool LayerShellHelper::beginRelativeDrag()
 {
 #if defined(YUNTING_LAYERSHELL) && defined(YUNTING_RELATIVE_POINTER)
-    if (!onWayland())
-        return false;
+    if (!onWayland()) return false;
     auto *wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-    if (!wayland || !wayland->pointer())
-        return false;
-    if (!m_relativeManager)
-        m_relativeManager = std::make_unique<RelativePointerManager>();
-    if (!m_relativeManager->isActive())
-        return false;
+    if (!wayland || !wayland->pointer()) return false;
+    if (!m_relativeManager) m_relativeManager = std::make_unique<RelativePointerManager>();
+    if (!m_relativeManager->isActive()) return false;
     m_relativePointer = std::make_unique<RelativePointer>(
         m_relativeManager->get_relative_pointer(wayland->pointer()),
         [this](qreal dx, qreal dy) { Q_EMIT relativeMotion(dx, dy); });
@@ -143,7 +122,4 @@ bool LayerShellHelper::beginRelativeDrag()
 #endif
 }
 
-void LayerShellHelper::endRelativeDrag()
-{
-    m_relativePointer.reset();
-}
+void LayerShellHelper::endRelativeDrag() { m_relativePointer.reset(); }

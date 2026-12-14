@@ -46,6 +46,7 @@ signals:
 
 private:
     void poll();
+    void stopQr(bool clearQr = false);
     void setState(const QString &state);
     // Cookie 登录的校验：api/nuser/account/get，拿到 profile 才写进 jar
     void checkCookie(const QMap<QString, QString> &credentials, quint64 generation);

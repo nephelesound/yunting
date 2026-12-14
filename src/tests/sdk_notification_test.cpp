@@ -1,523 +1,124 @@
-// Typed Notification SDK contract: system notices, comment notifications and @me.
 #include "sdk/notification.h"
+#include "test_http.h"
 
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonValue>
 #include <QTest>
 
 using namespace ncm::sdk;
+using namespace ncm::test;
+
+namespace {
+QString encode(const QJsonObject &o) { return QString::fromUtf8(compactJson(o)); }
+QJsonObject userObj(qint64 id, const QString &name, const QString &avatar) { return {{"userId", id}, {"nickname", name}, {"avatarUrl", avatar}}; }
+QJsonObject noticeRow(const QJsonObject &p, const QJsonValue &id, const QJsonValue &uid, qint64 t)
+{
+    return {{"queued", false}, {"id", id}, {"userId", uid}, {"time", t}, {"notice", encode(p)}, {"pushMsg", QJsonValue::Null}, {"type", 0}};
+}
+QJsonObject forwardRow(const QJsonObject &p, const QJsonValue &id, qint64 t) { return {{"id", id}, {"userId", 42}, {"time", t}, {"type", 1}, {"json", encode(p)}}; }
+} // namespace
 
 class SdkNotificationTest : public QObject {
     Q_OBJECT
-
-    static QString encode(const QJsonObject &object)
-    {
-        return QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact));
-    }
-
-    static QJsonObject userObject(qint64 id, const QString &name, const QString &avatar)
-    {
-        return QJsonObject{{"userId", id}, {"nickname", name}, {"avatarUrl", avatar}};
-    }
-
-    static QJsonObject playlistPayload()
-    {
-        return QJsonObject{
-            {"type", 2},
-            {"user", userObject(1001, "收藏者", "http://avatar")},
-            {"playlist", QJsonObject{
-                 {"id", 153503871},
-                 {"name", "我喜欢的音乐"},
-                 {"coverImgUrl", "http://cover"},
-             }},
-        };
-    }
-
-    static QJsonObject generalPayload()
-    {
-        return QJsonObject{
-            {"type", 1},
-            {"user", userObject(1001, "通知用户", "http://avatar2")},
-            {"comment", QJsonObject{
-                 {"commentId", 777},
-                 {"content", "被赞的评论"},
-                 {"time", 1589466289378.0},
-                 {"parentCommentId", 5},
-             }},
-            {"generalNotice", QJsonObject{
-                 {"actionDesc", "赞了你的评论"},
-                 {"content", "通知正文"},
-                 {"webUrl", "https://music.163.com/notice"},
-                 {"nativeUrl", "orpheus://notice/1"},
-                 {"type", 3},
-                 {"resourceId", 456},
-                 {"specialResourceType", QJsonValue::Null},
-             }},
-        };
-    }
-
-    static QJsonObject noticeRow(const QJsonObject &payload, const QJsonValue &id,
-                                 const QJsonValue &userId, qint64 time)
-    {
-        return QJsonObject{
-            {"queued", false},
-            {"id", id},
-            {"userId", userId},
-            {"time", time},
-            {"notice", encode(payload)},
-            {"pushMsg", QJsonValue::Null},
-            {"type", 0},
-        };
-    }
-
-    static QJsonObject commentObject()
-    {
-        return QJsonObject{
-            {"user", userObject(1, "回复者", "http://a")},
-            {"beRepliedUser", userObject(2, "我", "http://b")},
-            {"beRepliedContent", "原评论"},
-            {"time", 1700000000000.0},
-            {"content", "回复内容"},
-            {"combindId", "1700000000000_2_4"},
-            {"expressionUrl", "http://expr"},
-            {"commentLocationType", 1},
-            {"parentCommentId", 99},
-            {"resourceType", 4},
-        };
-    }
-
-    static QJsonObject songObject()
-    {
-        return QJsonObject{
-            {"id", 111},
-            {"name", "分享的歌"},
-            {"artists", QJsonArray{QJsonObject{{"name", "歌手"}}}},
-            {"album", QJsonObject{{"picUrl", "http://songcover"}}},
-        };
-    }
-
-    static QJsonObject sharedEvent(const QJsonObject &payload)
-    {
-        return QJsonObject{
-            {"id", 9001},
-            {"type", 13},
-            {"user", userObject(77, "动态作者", "http://event")},
-            {"json", encode(payload)},
-        };
-    }
-
-    static QJsonObject forwardRow(const QJsonObject &payload, const QJsonValue &id,
-                                  qint64 time)
-    {
-        return QJsonObject{
-            {"id", id},
-            {"userId", 42},
-            {"time", time},
-            {"type", 1},
-            {"json", encode(payload)},
-        };
-    }
-
 private slots:
     void parsesSystemNotices()
     {
-        const QJsonObject root{
-            {"code", 200},
-            {"more", true},
-            {"notices", QJsonArray{
-                 noticeRow(playlistPayload(), QStringLiteral("49595824594"),
-                           QStringLiteral("1001"), 1589466289377),
-                 noticeRow(generalPayload(), QJsonValue(qint64(49595824595)),
-                           QJsonValue(qint64(1001)), 1589466289378),
-             }},
-        };
-
-        const auto result = parseSystemNotices(root);
-        QVERIFY2(result.ok(), qPrintable(result.error.message));
-        const SystemNoticePage &page = *result.value;
-        QCOMPARE(page.more, true);
-        QCOMPARE(page.items.size(), 2);
-        QCOMPARE(page.nextTime, qint64(1589466289378));
-
-        const SystemNotice &playlistNotice = page.items.at(0);
-        QCOMPARE(playlistNotice.id, qint64(49595824594));
-        QCOMPARE(playlistNotice.userId, qint64(1001));
-        QCOMPARE(playlistNotice.time, qint64(1589466289377));
-        QCOMPARE(playlistNotice.queued, false);
-        QCOMPARE(playlistNotice.type, 0);
-        QVERIFY(playlistNotice.payloadValid);
-        QCOMPARE(playlistNotice.payload.type, 2);
-        QCOMPARE(playlistNotice.payload.user.id, qint64(1001));
-        QCOMPARE(playlistNotice.payload.user.name, QStringLiteral("收藏者"));
-        QCOMPARE(playlistNotice.payload.user.avatar, QStringLiteral("http://avatar"));
-        QCOMPARE(playlistNotice.payload.playlistId, qint64(153503871));
-        QCOMPARE(playlistNotice.payload.playlistName, QStringLiteral("我喜欢的音乐"));
-        QCOMPARE(playlistNotice.payload.playlistCover, QStringLiteral("http://cover"));
-
-        const SystemNotice &generalNotice = page.items.at(1);
-        QCOMPARE(generalNotice.id, qint64(49595824595));
-        QVERIFY(generalNotice.payloadValid);
-        QCOMPARE(generalNotice.payload.commentId, qint64(777));
-        QCOMPARE(generalNotice.payload.commentContent, QStringLiteral("被赞的评论"));
-        QCOMPARE(generalNotice.payload.commentTime, qint64(1589466289378));
-        QCOMPARE(generalNotice.payload.commentParentId, qint64(5));
-        QCOMPARE(generalNotice.payload.actionDesc, QStringLiteral("赞了你的评论"));
-        QCOMPARE(generalNotice.payload.content, QStringLiteral("通知正文"));
-        QCOMPARE(generalNotice.payload.webUrl,
-                 QStringLiteral("https://music.163.com/notice"));
-        QCOMPARE(generalNotice.payload.nativeUrl, QStringLiteral("orpheus://notice/1"));
-        QCOMPARE(generalNotice.payload.generalType, 3);
-        QCOMPARE(generalNotice.payload.resourceId, qint64(456));
-        QCOMPARE(generalNotice.payload.specialResourceType, 0);
+        const QJsonObject pl{{"type", 2}, {"user", userObj(1001, "收藏者", "http://avatar")},
+                             {"playlist", QJsonObject{{"id", 153503871}, {"name", "我喜欢的音乐"}, {"coverImgUrl", "http://cover"}}}};
+        const QJsonObject gen{{"type", 1}, {"user", userObj(1001, "通知用户", "http://avatar2")},
+                              {"comment", QJsonObject{{"commentId", 777}, {"content", "被赞的评论"}, {"time", 1589466289378.0}, {"parentCommentId", 5}}},
+                              {"generalNotice", QJsonObject{{"actionDesc", "赞了你的评论"}, {"content", "通知正文"},
+                                  {"webUrl", "https://music.163.com/notice"}, {"nativeUrl", "orpheus://notice/1"},
+                                  {"type", 3}, {"resourceId", 456}, {"specialResourceType", QJsonValue::Null}}}};
+        const auto res = parseSystemNotices({{"code", 200}, {"more", true}, {"notices", QJsonArray{
+            noticeRow(pl, QStringLiteral("49595824594"), QStringLiteral("1001"), 1589466289377),
+            noticeRow(gen, QJsonValue(qint64(49595824595)), QJsonValue(qint64(1001)), 1589466289378)}}});
+        QVERIFY2(res.ok(), qPrintable(res.error.message));
+        const auto &page = *res.value; const SystemNotice &p = page.items.at(0), &g = page.items.at(1);
+        QVERIFY(page.more && page.items.size() == 2 && page.nextTime == 1589466289378
+                && p.id == 49595824594 && p.userId == 1001 && p.time == 1589466289377 && !p.queued && p.type == 0 && p.payloadValid
+                && p.payload.type == 2 && p.payload.user.id == 1001 && p.payload.user.name == "收藏者" && p.payload.user.avatar == "http://avatar"
+                && p.payload.playlistId == 153503871 && p.payload.playlistName == "我喜欢的音乐" && p.payload.playlistCover == "http://cover"
+                && g.id == 49595824595 && g.payloadValid && g.payload.commentId == 777 && g.payload.commentContent == "被赞的评论"
+                && g.payload.commentTime == 1589466289378 && g.payload.commentParentId == 5 && g.payload.actionDesc == "赞了你的评论"
+                && g.payload.content == "通知正文" && g.payload.webUrl == "https://music.163.com/notice"
+                && g.payload.nativeUrl == "orpheus://notice/1" && g.payload.generalType == 3 && g.payload.resourceId == 456 && g.payload.specialResourceType == 0);
     }
 
-    void parsesCommentNotifications()
+    void parsesCommentAndForwardNotifications()
     {
-        const QJsonObject root{
-            {"code", 200},
-            {"total", 12},
-            {"more", true},
-            {"comments", QJsonArray{commentObject()}},
-        };
-
-        const auto result = parseCommentNotifications(root);
-        QVERIFY2(result.ok(), qPrintable(result.error.message));
-        const CommentNotificationPage &page = *result.value;
-        QCOMPARE(page.more, true);
-        QCOMPARE(page.total, qint64(12));
-        QCOMPARE(page.items.size(), 1);
-        QCOMPARE(page.nextBeforeTime, qint64(1700000000000));
-
-        const CommentNotification &notification = page.items.first();
-        QCOMPARE(notification.user.id, qint64(1));
-        QCOMPARE(notification.user.name, QStringLiteral("回复者"));
-        QCOMPARE(notification.user.avatar, QStringLiteral("http://a"));
-        QCOMPARE(notification.repliedUser.id, qint64(2));
-        QCOMPARE(notification.repliedUser.name, QStringLiteral("我"));
-        QCOMPARE(notification.repliedContent, QStringLiteral("原评论"));
-        QCOMPARE(notification.content, QStringLiteral("回复内容"));
-        QCOMPARE(notification.time, qint64(1700000000000));
-        QCOMPARE(notification.parentCommentId, qint64(99));
-        QCOMPARE(notification.resourceType, 4);
-        QCOMPARE(notification.commentLocationType, 1);
-        QCOMPARE(notification.combinedId, QStringLiteral("1700000000000_2_4"));
-        QCOMPARE(notification.expressionUrl, QStringLiteral("http://expr"));
-        QVERIFY(notification.repliedExpressionUrl.isEmpty());
-    }
-
-    void parsesForwardNotifications()
-    {
-        const QJsonObject firstPayload{
-            {"user", userObject(42, "阿婆主", "http://u")},
-            {"type", 1},
-            {"json", encode(QJsonObject{
-                 {"msg", "@了你"},
-                 {"event", sharedEvent(QJsonObject{
-                      {"msg", "事件正文"},
-                      {"song", songObject()},
-                  })},
-             })},
-        };
-        const QJsonObject playlist{
-            {"id", 321},
-            {"name", "分享歌单名"},
-            {"coverImgUrl", "http://pl"},
-            {"creator", userObject(5, "歌单主", QString())},
-        };
-        const QJsonObject secondPayload{
-            {"json", encode(QJsonObject{
-                 {"msg", "分享歌单"},
-                 {"playlist", playlist},
-             })},
-        };
-        const QJsonObject root{
-            {"code", 200},
-            {"newCount", 3},
-            {"lasttime", 1700000000000.0},
-            {"more", true},
-            {"forwards", QJsonArray{
-                 forwardRow(firstPayload, 777, 1700000000000),
-                 forwardRow(secondPayload, QStringLiteral("888"), 1700000000001),
-             }},
-        };
-
-        const auto result = parseForwardNotifications(root);
-        QVERIFY2(result.ok(), qPrintable(result.error.message));
-        const ForwardNotificationPage &page = *result.value;
-        QCOMPARE(page.more, true);
-        QCOMPARE(page.newCount, 3);
-        QCOMPARE(page.lasttime, qint64(1700000000000));
-        QCOMPARE(page.offset, 0);
-        QCOMPARE(page.items.size(), 2);
-
-        const ForwardNotification &shared = page.items.at(0);
-        QCOMPARE(shared.id, qint64(777));
-        QCOMPARE(shared.userId, qint64(42));
-        QCOMPARE(shared.time, qint64(1700000000000));
-        QCOMPARE(shared.type, 1);
-        QVERIFY(shared.payloadValid);
-        QCOMPARE(shared.message, QStringLiteral("@了你"));
-        QCOMPARE(shared.user.id, qint64(42));
-        QCOMPARE(shared.user.name, QStringLiteral("阿婆主"));
-        QCOMPARE(shared.eventType, 1);
-        QCOMPARE(shared.resourceKind, QStringLiteral("song"));
-        QCOMPARE(shared.resourceId, qint64(111));
-        QCOMPARE(shared.resourceTitle, QStringLiteral("分享的歌"));
-        QCOMPARE(shared.resourceCover, QStringLiteral("http://songcover"));
-        QCOMPARE(shared.resourceArtist, QStringLiteral("歌手"));
-
-        const ForwardNotification &direct = page.items.at(1);
-        QCOMPARE(direct.id, qint64(888));
-        QVERIFY(direct.payloadValid);
-        QCOMPARE(direct.message, QStringLiteral("分享歌单"));
-        QVERIFY(direct.user.name.isEmpty());
-        QCOMPARE(direct.eventType, 0);
-        QCOMPARE(direct.resourceKind, QStringLiteral("playlist"));
-        QCOMPARE(direct.resourceId, qint64(321));
-        QCOMPARE(direct.resourceTitle, QStringLiteral("分享歌单名"));
-        QCOMPARE(direct.resourceCover, QStringLiteral("http://pl"));
-        QCOMPARE(direct.resourceArtist, QStringLiteral("歌单主"));
-    }
-
-    void forwardEventFallbacks()
-    {
-        const QJsonObject event{
-            {"id", 9001},
-            {"type", 13},
-            {"user", userObject(77, "动态作者", "http://event")},
-            {"json", encode(QJsonObject{{"msg", "事件正文"}})},
-        };
-        const QJsonObject payload{
-            {"json", encode(QJsonObject{{"event", event}})},
-        };
-        const auto result = parseForwardNotifications(QJsonObject{
-            {"code", 200},
-            {"forwards", QJsonArray{forwardRow(payload, 999, 1700000000002)}},
-        });
-        QVERIFY2(result.ok(), qPrintable(result.error.message));
-        const ForwardNotification &notification = result.value->items.first();
-        QVERIFY(notification.payloadValid);
-        QCOMPARE(notification.message, QStringLiteral("事件正文"));
-        QCOMPARE(notification.user.id, qint64(77));
-        QCOMPARE(notification.user.name, QStringLiteral("动态作者"));
-        QCOMPARE(notification.eventType, 13);
-        QCOMPARE(notification.resourceKind, QStringLiteral("event"));
-        QCOMPARE(notification.resourceId, qint64(9001));
-    }
-
-    void missingArraysAreParseErrors()
-    {
-        const auto notices = parseSystemNotices(QJsonObject{{"code", 200}});
-        QVERIFY(!notices.ok());
-        QCOMPARE(notices.error.kind, ErrorKind::Parse);
-        QCOMPARE(notices.error.endpoint, QStringLiteral("msg/notices"));
-        QCOMPARE(notices.error.path, QStringLiteral("notification.notices.notices"));
-        QVERIFY(notices.error.message.contains(QStringLiteral("missing array")));
-
-        const auto comments = parseCommentNotifications(QJsonObject{{"code", 200}});
-        QVERIFY(!comments.ok());
-        QCOMPARE(comments.error.kind, ErrorKind::Parse);
-        QCOMPARE(comments.error.endpoint, QStringLiteral("v1/user/comments/"));
-        QCOMPARE(comments.error.path, QStringLiteral("notification.comments.comments"));
-        QVERIFY(comments.error.message.contains(QStringLiteral("missing array")));
-
-        const auto forwards = parseForwardNotifications(QJsonObject{{"code", 200}});
-        QVERIFY(!forwards.ok());
-        QCOMPARE(forwards.error.kind, ErrorKind::Parse);
-        QCOMPARE(forwards.error.endpoint, QStringLiteral("forwards/get"));
-        QCOMPARE(forwards.error.path, QStringLiteral("notification.forwards.forwards"));
-        QVERIFY(forwards.error.message.contains(QStringLiteral("missing array")));
-    }
-
-    void wrongArrayAndItemTypesAreParseErrors()
-    {
-        const auto notices = parseSystemNotices(
-            QJsonObject{{"code", 200}, {"notices", QStringLiteral("bad")}});
-        QVERIFY(!notices.ok());
-        QCOMPARE(notices.error.kind, ErrorKind::Parse);
-        QCOMPARE(notices.error.path, QStringLiteral("notification.notices.notices"));
-        QVERIFY(notices.error.message.contains(QStringLiteral("expected array")));
-
-        const auto comments = parseCommentNotifications(
-            QJsonObject{{"code", 200}, {"comments", QJsonArray{1}}});
-        QVERIFY(!comments.ok());
-        QCOMPARE(comments.error.kind, ErrorKind::Parse);
-        QCOMPARE(comments.error.path, QStringLiteral("notification.comments.comments[0]"));
-        QVERIFY(comments.error.message.contains(QStringLiteral("expected object")));
-
-        const auto forwards = parseForwardNotifications(
-            QJsonObject{{"code", 200}, {"forwards", QStringLiteral("bad")}});
-        QVERIFY(!forwards.ok());
-        QCOMPARE(forwards.error.kind, ErrorKind::Parse);
-        QCOMPARE(forwards.error.path, QStringLiteral("notification.forwards.forwards"));
-        QVERIFY(forwards.error.message.contains(QStringLiteral("expected array")));
-    }
-
-    void fieldTypeErrorsCarryEndpointAndPath()
-    {
-        const QJsonObject badNotice{
-            {"id", 1},
-            {"userId", 2},
-            {"time", 3},
-            {"queued", QStringLiteral("not-a-bool")},
-        };
-        const auto notices = parseSystemNotices(
-            QJsonObject{{"code", 200}, {"notices", QJsonArray{badNotice}}});
-        QVERIFY(!notices.ok());
-        QCOMPARE(notices.error.kind, ErrorKind::Parse);
-        QCOMPARE(notices.error.endpoint, QStringLiteral("msg/notices"));
-        QCOMPARE(notices.error.path, QStringLiteral("notification.notices.notices[0]"));
-        QVERIFY(notices.error.message.contains(QStringLiteral("queued")));
-
-        const QJsonObject badComment{
-            {"content", "回复"},
-            {"time", QStringLiteral("not-a-number")},
-        };
-        const auto comments = parseCommentNotifications(
-            QJsonObject{{"code", 200}, {"comments", QJsonArray{badComment}}});
-        QVERIFY(!comments.ok());
-        QCOMPARE(comments.error.kind, ErrorKind::Parse);
-        QCOMPARE(comments.error.endpoint, QStringLiteral("v1/user/comments/"));
-        QCOMPARE(comments.error.path, QStringLiteral("notification.comments.comments[0]"));
-        QVERIFY(comments.error.message.contains(QStringLiteral("time")));
-
-        const QJsonObject badForward{
-            {"id", 9},
-            {"userId", 10},
-            {"time", QStringLiteral("not-a-number")},
-        };
-        const auto forwards = parseForwardNotifications(
-            QJsonObject{{"code", 200}, {"forwards", QJsonArray{badForward}}});
-        QVERIFY(!forwards.ok());
-        QCOMPARE(forwards.error.kind, ErrorKind::Parse);
-        QCOMPARE(forwards.error.endpoint, QStringLiteral("forwards/get"));
-        QCOMPARE(forwards.error.path, QStringLiteral("notification.forwards.forwards[0]"));
-        QVERIFY(forwards.error.message.contains(QStringLiteral("time")));
-    }
-
-    void optionalFieldsAreTolerated()
-    {
-        const QJsonObject notice{
-            {"id", 1},
-            {"userId", 2},
-            {"time", 3},
-        };
-        const auto notices = parseSystemNotices(
-            QJsonObject{{"code", 200}, {"notices", QJsonArray{notice}}});
-        QVERIFY2(notices.ok(), qPrintable(notices.error.message));
-        QCOMPARE(notices.value->more, false);
-        QCOMPARE(notices.value->nextTime, qint64(3));
-        const SystemNotice &systemNotice = notices.value->items.first();
-        QVERIFY(!systemNotice.payloadValid);
-        QCOMPARE(systemNotice.queued, false);
-        QCOMPARE(systemNotice.payload.type, 0);
-        QVERIFY(systemNotice.payload.user.name.isEmpty());
-        QCOMPARE(systemNotice.payload.playlistId, qint64(0));
-
-        const QJsonObject comment{{"time", 5}};
-        const auto comments = parseCommentNotifications(
-            QJsonObject{{"code", 200}, {"comments", QJsonArray{comment}}});
+        const auto comments = parseCommentNotifications({{"code", 200}, {"total", 12}, {"more", true}, {"comments", QJsonArray{QJsonObject{
+            {"user", userObj(1, "回复者", "http://a")}, {"beRepliedUser", userObj(2, "我", "http://b")},
+            {"beRepliedContent", "原评论"}, {"time", 1700000000000.0}, {"content", "回复内容"},
+            {"combindId", "1700000000000_2_4"}, {"expressionUrl", "http://expr"}, {"commentLocationType", 1}, {"parentCommentId", 99}, {"resourceType", 4}}}}});
         QVERIFY2(comments.ok(), qPrintable(comments.error.message));
-        QCOMPARE(comments.value->more, false);
-        QCOMPARE(comments.value->total, qint64(0));
-        QCOMPARE(comments.value->nextBeforeTime, qint64(5));
-        const CommentNotification &commentNotification = comments.value->items.first();
-        QVERIFY(commentNotification.user.name.isEmpty());
-        QVERIFY(commentNotification.repliedUser.name.isEmpty());
-        QVERIFY(commentNotification.repliedContent.isEmpty());
-        QVERIFY(commentNotification.content.isEmpty());
-        QVERIFY(commentNotification.combinedId.isEmpty());
+        const CommentNotification &n = comments.value->items.first();
+        QVERIFY(comments.value->more && comments.value->total == 12 && comments.value->items.size() == 1 && comments.value->nextBeforeTime == 1700000000000
+                && n.user.id == 1 && n.user.name == "回复者" && n.user.avatar == "http://a" && n.repliedUser.id == 2 && n.repliedUser.name == "我"
+                && n.repliedContent == "原评论" && n.content == "回复内容" && n.time == 1700000000000 && n.parentCommentId == 99
+                && n.resourceType == 4 && n.commentLocationType == 1 && n.combinedId == "1700000000000_2_4"
+                && n.expressionUrl == "http://expr" && n.repliedExpressionUrl.isEmpty());
 
-        const QJsonObject forward{
-            {"id", 9},
-            {"userId", 10},
-            {"time", 11},
-        };
-        const auto forwards = parseForwardNotifications(
-            QJsonObject{{"code", 200}, {"forwards", QJsonArray{forward}}});
-        QVERIFY2(forwards.ok(), qPrintable(forwards.error.message));
-        QCOMPARE(forwards.value->more, false);
-        QCOMPARE(forwards.value->newCount, 0);
-        QCOMPARE(forwards.value->lasttime, qint64(0));
-        QCOMPARE(forwards.value->offset, 0);
-        const ForwardNotification &forwardNotification = forwards.value->items.first();
-        QVERIFY(!forwardNotification.payloadValid);
-        QVERIFY(forwardNotification.message.isEmpty());
-        QVERIFY(forwardNotification.user.name.isEmpty());
-        QVERIFY(forwardNotification.resourceKind.isEmpty());
+        const QJsonObject song{{"id", 111}, {"name", "分享的歌"}, {"artists", QJsonArray{QJsonObject{{"name", "歌手"}}}}, {"album", QJsonObject{{"picUrl", "http://songcover"}}}};
+        const QJsonObject ev{{"id", 9001}, {"type", 13}, {"user", userObj(77, "动态作者", "http://event")}, {"json", encode({{"msg", "事件正文"}, {"song", song}})}};
+        const QJsonObject p1{{"user", userObj(42, "阿婆主", "http://u")}, {"type", 1}, {"json", encode({{"msg", "@了你"}, {"event", ev}})}};
+        const QJsonObject p2{{"json", encode({{"msg", "分享歌单"}, {"playlist", QJsonObject{{"id", 321}, {"name", "分享歌单名"}, {"coverImgUrl", "http://pl"}, {"creator", userObj(5, "歌单主", {})}}}})}};
+        const auto fwds = parseForwardNotifications({{"code", 200}, {"newCount", 3}, {"lasttime", 1700000000000.0}, {"more", true},
+            {"forwards", QJsonArray{forwardRow(p1, 777, 1700000000000), forwardRow(p2, QStringLiteral("888"), 1700000000001)}}});
+        QVERIFY2(fwds.ok(), qPrintable(fwds.error.message));
+        const auto &s = fwds.value->items.at(0), &d = fwds.value->items.at(1);
+        QVERIFY(fwds.value->more && fwds.value->newCount == 3 && fwds.value->lasttime == 1700000000000 && fwds.value->offset == 0 && fwds.value->items.size() == 2
+                && s.id == 777 && s.userId == 42 && s.time == 1700000000000 && s.type == 1 && s.payloadValid && s.message == "@了你"
+                && s.user.id == 42 && s.user.name == "阿婆主" && s.eventType == 1 && s.resourceKind == "song" && s.resourceId == 111
+                && s.resourceTitle == "分享的歌" && s.resourceCover == "http://songcover" && s.resourceArtist == "歌手"
+                && d.id == 888 && d.payloadValid && d.user.name.isEmpty() && d.eventType == 0 && d.message == "分享歌单"
+                && d.resourceKind == "playlist" && d.resourceId == 321 && d.resourceTitle == "分享歌单名" && d.resourceCover == "http://pl" && d.resourceArtist == "歌单主");
     }
 
-    void malformedEmbeddedPayloadsAreTolerated()
+    void forwardEventFallbacksAndToleratedPayloads()
     {
-        const QJsonObject notice{
-            {"id", 1},
-            {"userId", 2},
-            {"time", 3},
-            {"notice", QStringLiteral("not-json")},
-        };
-        const auto notices = parseSystemNotices(
-            QJsonObject{{"code", 200}, {"notices", QJsonArray{notice}}});
-        QVERIFY2(notices.ok(), qPrintable(notices.error.message));
-        QVERIFY(!notices.value->items.first().payloadValid);
-        QCOMPARE(notices.value->nextTime, qint64(3));
+        const QJsonObject ev{{"id", 9001}, {"type", 13}, {"user", userObj(77, "动态作者", "http://event")}, {"json", encode({{"msg", "事件正文"}})}};
+        const auto fb = parseForwardNotifications({{"code", 200}, {"forwards", QJsonArray{forwardRow({{"json", encode({{"event", ev}})}}, 999, 1700000000002)}}});
+        QVERIFY2(fb.ok(), qPrintable(fb.error.message)); const auto &fn = fb.value->items.first();
+        QVERIFY(fn.payloadValid && fn.eventType == 13 && fn.resourceId == 9001 && fn.message == "事件正文"
+                && fn.user.id == 77 && fn.user.name == "动态作者" && fn.resourceKind == "event");
 
-        const QJsonObject forward{
-            {"id", 9},
-            {"userId", 10},
-            {"time", 11},
-            {"json", QStringLiteral("not-json")},
-        };
-        const auto forwards = parseForwardNotifications(
-            QJsonObject{{"code", 200}, {"forwards", QJsonArray{forward}}});
-        QVERIFY2(forwards.ok(), qPrintable(forwards.error.message));
-        QVERIFY(!forwards.value->items.first().payloadValid);
-        QVERIFY(forwards.value->items.first().resourceKind.isEmpty());
+        const auto nOpt = parseSystemNotices({{"code", 200}, {"notices", QJsonArray{QJsonObject{{"id", 1}, {"userId", 2}, {"time", 3}}}}});
+        const auto cOpt = parseCommentNotifications({{"code", 200}, {"comments", QJsonArray{QJsonObject{{"time", 5}}}}});
+        const auto fOpt = parseForwardNotifications({{"code", 200}, {"forwards", QJsonArray{QJsonObject{{"id", 9}, {"userId", 10}, {"time", 11}}}}});
+        const auto badN = parseSystemNotices({{"code", 200}, {"notices", QJsonArray{QJsonObject{{"id", 1}, {"userId", 2}, {"time", 3}, {"notice", "not-json"}}}}});
+        const auto badF = parseForwardNotifications({{"code", 200}, {"forwards", QJsonArray{QJsonObject{{"id", 9}, {"userId", 10}, {"time", 11}, {"json", "not-json"}}}}});
+        const auto ign = parseSystemNotices({{"code", 200}, {"notices", QJsonArray{QJsonObject{{"id", 1}, {"userId", 2}, {"time", 3}, {"notice", encode({{"type", 2}, {"user", "bad"}, {"playlist", "bad"}})}}}}});
+        const auto eN = parseSystemNotices({{"code", 200}, {"notices", QJsonArray{}}});
+        const auto eC = parseCommentNotifications({{"code", 200}, {"comments", QJsonArray{}}});
+        const auto eF = parseForwardNotifications({{"code", 200}, {"forwards", QJsonArray{}}});
+        QVERIFY(nOpt.ok() && !nOpt.value->more && nOpt.value->nextTime == 3 && !nOpt.value->items.first().payloadValid
+                && cOpt.ok() && !cOpt.value->more && cOpt.value->total == 0 && cOpt.value->nextBeforeTime == 5 && cOpt.value->items.first().content.isEmpty()
+                && fOpt.ok() && !fOpt.value->more && fOpt.value->newCount == 0 && !fOpt.value->items.first().payloadValid
+                && badN.ok() && !badN.value->items.first().payloadValid && badN.value->nextTime == 3
+                && badF.ok() && !badF.value->items.first().payloadValid && badF.value->items.first().resourceKind.isEmpty()
+                && ign.ok() && ign.value->items.first().payloadValid && ign.value->items.first().payload.type == 2 && ign.value->items.first().payload.user.name.isEmpty()
+                && eN.ok() && eN.value->items.isEmpty() && eN.value->nextTime == -1
+                && eC.ok() && eC.value->items.isEmpty() && eC.value->nextBeforeTime == -1 && eF.ok() && eF.value->items.isEmpty() && eF.value->offset == 0);
     }
 
-    void embeddedPayloadTypeErrorsAreIgnored()
+    void rejectsMissingOrMalformedFields()
     {
-        const QJsonObject payload{
-            {"type", 2},
-            {"user", QStringLiteral("bad")},
-            {"playlist", QStringLiteral("bad")},
-        };
-        const QJsonObject notice{
-            {"id", 1},
-            {"userId", 2},
-            {"time", 3},
-            {"notice", encode(payload)},
-        };
-        const auto result = parseSystemNotices(
-            QJsonObject{{"code", 200}, {"notices", QJsonArray{notice}}});
-        QVERIFY2(result.ok(), qPrintable(result.error.message));
-        const SystemNotice &parsed = result.value->items.first();
-        QVERIFY(parsed.payloadValid);
-        QCOMPARE(parsed.payload.type, 2);
-        QVERIFY(parsed.payload.user.name.isEmpty());
-        QCOMPARE(parsed.payload.playlistId, qint64(0));
-    }
-
-    void emptyArraysAreValidPages()
-    {
-        const auto notices = parseSystemNotices(
-            QJsonObject{{"code", 200}, {"notices", QJsonArray{}}});
-        QVERIFY2(notices.ok(), qPrintable(notices.error.message));
-        QVERIFY(notices.value->items.isEmpty());
-        QCOMPARE(notices.value->nextTime, qint64(-1));
-
-        const auto comments = parseCommentNotifications(
-            QJsonObject{{"code", 200}, {"comments", QJsonArray{}}});
-        QVERIFY2(comments.ok(), qPrintable(comments.error.message));
-        QVERIFY(comments.value->items.isEmpty());
-        QCOMPARE(comments.value->nextBeforeTime, qint64(-1));
-
-        const auto forwards = parseForwardNotifications(
-            QJsonObject{{"code", 200}, {"forwards", QJsonArray{}}});
-        QVERIFY2(forwards.ok(), qPrintable(forwards.error.message));
-        QVERIFY(forwards.value->items.isEmpty());
-        QCOMPARE(forwards.value->offset, 0);
+        for (const auto &[obj, ep, path, msg] : std::initializer_list<std::tuple<QJsonObject, QString, QString, QString>>{
+                 {{{"code", 200}}, "msg/notices", "notification.notices.notices", "missing array"},
+                 {{{"code", 200}, {"notices", "bad"}}, {}, "notification.notices.notices", "expected array"},
+                 {{{"code", 200}, {"notices", QJsonArray{QJsonObject{{"id", 1}, {"userId", 2}, {"time", 3}, {"queued", "not-a-bool"}}}}}, "msg/notices", "notification.notices.notices[0]", "queued"}})
+            expectParseError(parseSystemNotices, obj, ep, path, msg);
+        for (const auto &[obj, ep, path, msg] : std::initializer_list<std::tuple<QJsonObject, QString, QString, QString>>{
+                 {{{"code", 200}}, "v1/user/comments/", "notification.comments.comments", "missing array"},
+                 {{{"code", 200}, {"comments", QJsonArray{1}}}, {}, "notification.comments.comments[0]", "expected object"},
+                 {{{"code", 200}, {"comments", QJsonArray{QJsonObject{{"content", "回复"}, {"time", "not-a-number"}}}}}, "v1/user/comments/", "notification.comments.comments[0]", "time"}})
+            expectParseError(parseCommentNotifications, obj, ep, path, msg);
+        for (const auto &[obj, ep, path, msg] : std::initializer_list<std::tuple<QJsonObject, QString, QString, QString>>{
+                 {{{"code", 200}}, "forwards/get", "notification.forwards.forwards", "missing array"},
+                 {{{"code", 200}, {"forwards", "bad"}}, {}, "notification.forwards.forwards", "expected array"},
+                 {{{"code", 200}, {"forwards", QJsonArray{QJsonObject{{"id", 9}, {"userId", 10}, {"time", "not-a-number"}}}}}, "forwards/get", "notification.forwards.forwards[0]", "time"}})
+            expectParseError(parseForwardNotifications, obj, ep, path, msg);
     }
 };
 

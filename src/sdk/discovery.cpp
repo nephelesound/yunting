@@ -5,384 +5,144 @@
 #include "sdk/service.h"
 
 #include <QJsonArray>
-#include <algorithm>
 #include <QJsonObject>
-#include <QPointer>
 #include <QUrlQuery>
-#include <memory>
+#include <algorithm>
 #include <utility>
 
 namespace ncm::sdk {
 namespace {
-
-constexpr auto NewSongsPath = "api/personalized/newsong";
-constexpr auto NewAlbumsPath = "api/album/new";
-constexpr auto HighQualityPath = "api/playlist/highquality/list";
-constexpr auto HighQualityTagsPath = "api/playlist/highquality/tags";
-constexpr auto BannersPath = "api/v2/banner/get";
-constexpr auto CataloguePath = "api/playlist/catalogue";
-
+constexpr auto NewSongsPath = "api/personalized/newsong", NewAlbumsPath = "api/album/new", HighQualityPath = "api/playlist/highquality/list",
+               HighQualityTagsPath = "api/playlist/highquality/tags", BannersPath = "api/v2/banner/get", CataloguePath = "api/playlist/catalogue";
 } // namespace
 
 Result<QList<NewSong>> parseNewSongs(const QJsonObject &root)
 {
-    JsonReader reader(root, QStringLiteral("discovery.newSongs"));
-    const QJsonArray items = reader.array("result");
-    if (!reader.ok())
-        return Result<QList<NewSong>>::failure(
-            endpointError(ErrorKind::Parse, NewSongsPath, reader.error(), QStringLiteral("discovery.newSongs")));
-    if (!reader.has("result"))
-        return Result<QList<NewSong>>::failure(
-            endpointError(ErrorKind::Parse, NewSongsPath,
-                          QStringLiteral("discovery.newSongs.result: missing array"),
-                          QStringLiteral("discovery.newSongs.result")));
-
+    const QString rootPath = QStringLiteral("discovery.newSongs");
+    const auto items = requireArray(root, "result", rootPath, NewSongsPath);
+    if (!items) return Result<QList<NewSong>>::failure(items.error);
     QList<NewSong> songs;
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        JsonReader itemReader(items.at(i).toObject(),
-                              QStringLiteral("discovery.newSongs.result[%1]").arg(i));
+    for (qsizetype i = 0; i < items.value->size(); ++i) {
+        const QString itemPath = indexedPath(fieldPath(rootPath, "result"), i);
+        JsonReader itemReader(items.value->at(i).toObject(), itemPath);
         const QJsonObject song = itemReader.object("song");
-        if (!itemReader.ok())
-            return Result<QList<NewSong>>::failure(
-                endpointError(ErrorKind::Parse, NewSongsPath, itemReader.error(), itemReader.path()));
-        if (song.isEmpty())
-            continue;
-        // 歌曲本体只经 Track 解析；这里只保留新歌接口特有的封面回退
-        const auto parsedTrack = parseTrack(song);
-        if (!parsedTrack) {
-            return Result<QList<NewSong>>::failure(endpointError(
-                ErrorKind::Parse, NewSongsPath, parsedTrack.error.message,
-                parsedTrack.error.path));
-        }
-        const Track &track = *parsedTrack.value;
-        NewSong out;
-        out.songId = track.id;
-        out.name = track.name;
-        out.artists.reserve(track.artists.size());
-        for (const TrackArtist &artist : track.artists) {
-            if (artist.id > 0 || !artist.name.isEmpty())
-                out.artists.append(NewSongArtist{artist.id, artist.name});
-        }
-        out.albumId = track.albumId;
-        out.albumName = track.albumName;
-        out.cover = track.cover;
-        out.duration = track.duration;
-        out.fee = static_cast<int>(track.fee);
-        out.alias = track.alias;
-        out.quality = track.quality;
-        out.mv = track.mv;
-        if (out.cover.isEmpty())
-            out.cover = itemReader.string("picUrl");
-        if (out.songId > 0)
-            songs.append(out);
+        if (!itemReader.ok()) return parseFailure<QList<NewSong>>(NewSongsPath, itemReader, itemPath);
+        if (song.isEmpty()) continue;
+        const auto parsed = parseTrack(song);
+        if (!parsed) return Result<QList<NewSong>>::failure(endpointError(ErrorKind::Parse, NewSongsPath, parsed.error.message, parsed.error.path));
+        const Track &t = *parsed.value;
+        NewSong out{t.id, t.name, {}, t.albumId, t.albumName, t.cover.isEmpty() ? itemReader.string("picUrl") : t.cover, t.duration, int(t.fee), t.alias, t.quality, t.mv};
+        for (const TrackArtist &a : t.artists) if (a.id > 0 || !a.name.isEmpty()) out.artists.append({a.id, a.name});
+        if (out.songId > 0) songs.append(std::move(out));
     }
-    return Result<QList<NewSong>>::success(songs);
+    return Result<QList<NewSong>>::success(std::move(songs));
 }
 
-Track trackFromNewSong(const NewSong &song)
+Track trackFromNewSong(const NewSong &s)
 {
-    Track track;
-    track.id = song.songId;
-    track.name = song.name;
-    track.artists.reserve(song.artists.size());
-    for (const NewSongArtist &artist : song.artists)
-        track.artists.append(TrackArtist{artist.id, artist.name});
-    track.albumId = song.albumId;
-    track.albumName = song.albumName;
-    track.cover = song.cover;
-    track.duration = song.duration;
-    track.fee = song.fee;
-    track.alias = song.alias;
-    track.quality = song.quality;
-    track.mv = song.mv;
-    return track;
+    Track t; t.id = s.songId; t.name = s.name; t.albumId = s.albumId; t.albumName = s.albumName;
+    t.cover = s.cover; t.duration = s.duration; t.fee = s.fee; t.alias = s.alias; t.quality = s.quality; t.mv = s.mv;
+    for (const NewSongArtist &a : s.artists) t.artists.append({a.id, a.name});
+    return t;
 }
 
 Result<QList<NewAlbum>> parseNewAlbums(const QJsonObject &root)
 {
-    JsonReader reader(root, QStringLiteral("discovery.newAlbums"));
-    const QJsonArray items = reader.array("albums");
-    if (!reader.ok())
-        return Result<QList<NewAlbum>>::failure(
-            endpointError(ErrorKind::Parse, NewAlbumsPath, reader.error(), QStringLiteral("discovery.newAlbums")));
-    if (!reader.has("albums"))
-        return Result<QList<NewAlbum>>::failure(
-            endpointError(ErrorKind::Parse, NewAlbumsPath,
-                          QStringLiteral("discovery.newAlbums.albums: missing array"),
-                          QStringLiteral("discovery.newAlbums.albums")));
-
-    QList<NewAlbum> albums;
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        JsonReader item(items.at(i).toObject(),
-                        QStringLiteral("discovery.newAlbums.albums[%1]").arg(i));
-        NewAlbum out;
-        out.id = item.integer("id");
-        out.name = item.string("name");
-        out.cover = item.string("picUrl");
-        out.publishTime = item.integer("publishTime");
-        const QJsonObject artist = item.object("artist");
-        JsonReader artistReader(artist, item.path() + QStringLiteral(".artist"));
-        out.artistId = artistReader.integer("id");
-        out.artistName = artistReader.string("name");
-        out.artists = objectNameList(item.array("artists"));
-        out.size = item.integer("size");
-        if (!item.ok() || !artistReader.ok()) {
-            const QString error = !item.ok() ? item.error() : artistReader.error();
-            return Result<QList<NewAlbum>>::failure(
-                endpointError(ErrorKind::Parse, NewAlbumsPath, error, item.path()));
-        }
-        if (out.id > 0)
-            albums.append(out);
-    }
-    return Result<QList<NewAlbum>>::success(albums);
+    return parseListEndpoint<NewAlbum>(root, "albums", QStringLiteral("discovery.newAlbums"), NewAlbumsPath,
+        [](const QJsonObject &obj, const QString &path) -> Result<NewAlbum> {
+            JsonReader item(obj, path), artist(item.object("artist"), fieldPath(path, "artist"));
+            NewAlbum out{item.integer("id"), item.string("name"), item.string("picUrl"), item.integer("publishTime"),
+                         artist.integer("id"), artist.string("name"), objectNameList(item.array("artists")), item.integer("size")};
+            return (!item.ok() || !artist.ok()) ? parseFailure<NewAlbum>(NewAlbumsPath, item.ok() ? artist : item, path) : Result<NewAlbum>::success(std::move(out));
+        }, [](const NewAlbum &a) { return a.id > 0; });
 }
 
 Result<HighQualityPlaylistPage> parseHighQualityPlaylists(const QJsonObject &root)
 {
-    JsonReader reader(root, QStringLiteral("discovery.highQualityPlaylists"));
-    const QJsonArray items = reader.array("playlists");
-    if (!reader.ok())
-        return Result<HighQualityPlaylistPage>::failure(
-            endpointError(ErrorKind::Parse, HighQualityPath, reader.error(), QStringLiteral("discovery.highQualityPlaylists")));
-    if (!reader.has("playlists"))
-        return Result<HighQualityPlaylistPage>::failure(
-            endpointError(ErrorKind::Parse, HighQualityPath,
-                          QStringLiteral("discovery.highQualityPlaylists.playlists: missing array"),
-                          QStringLiteral("discovery.highQualityPlaylists.playlists")));
-
-    HighQualityPlaylistPage page;
-    page.more = reader.boolean("more");
-    page.lasttime = reader.integer("lasttime");
-    if (!reader.ok())
-        return Result<HighQualityPlaylistPage>::failure(
-            endpointError(ErrorKind::Parse, HighQualityPath, reader.error(),
-                          QStringLiteral("discovery.highQualityPlaylists")));
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        JsonReader item(items.at(i).toObject(),
-                        QStringLiteral("discovery.highQualityPlaylists.playlists[%1]").arg(i));
-        HighQualityPlaylist out;
-        out.id = item.integer("id");
-        out.name = item.string("name");
-        out.cover = item.string("coverImgUrl");
-        out.description = item.string("description");
-        out.trackCount = item.integer("trackCount");
-        out.playCount = item.integer("playCount");
-        out.subscribedCount = item.integer("subscribedCount");
-        out.updateTime = item.integer("updateTime");
-        const QJsonObject creator = item.object("creator");
-        JsonReader creatorReader(creator, item.path() + QStringLiteral(".creator"));
-        out.creatorId = creatorReader.integer("userId");
-        out.creatorName = creatorReader.string("nickname");
-        if (!item.ok() || !creatorReader.ok()) {
-            const QString error = !item.ok() ? item.error() : creatorReader.error();
-            return Result<HighQualityPlaylistPage>::failure(
-                endpointError(ErrorKind::Parse, HighQualityPath, error, item.path()));
-        }
-        if (out.id > 0)
-            page.items.append(out);
-    }
-    return Result<HighQualityPlaylistPage>::success(page);
+    return parsePagedObject<HighQualityPlaylistPage, HighQualityPlaylist>(root, "playlists", QStringLiteral("discovery.highQualityPlaylists"), HighQualityPath,
+        [](JsonReader &r, HighQualityPlaylistPage &p) { p.more = r.boolean("more"); p.lasttime = r.integer("lasttime"); },
+        [](const QJsonObject &obj, const QString &path) -> Result<HighQualityPlaylist> {
+            JsonReader item(obj, path), creator(item.object("creator"), fieldPath(path, "creator"));
+            HighQualityPlaylist out{item.integer("id"), item.string("name"), item.string("coverImgUrl"), item.string("description"),
+                                    item.integer("trackCount"), item.integer("playCount"), item.integer("subscribedCount"),
+                                    creator.integer("userId"), creator.string("nickname"), item.integer("updateTime")};
+            return (!item.ok() || !creator.ok()) ? parseFailure<HighQualityPlaylist>(HighQualityPath, item.ok() ? creator : item, path)
+                                                 : Result<HighQualityPlaylist>::success(std::move(out));
+        });
 }
 
 Result<QList<HighQualityTag>> parseHighQualityTags(const QJsonObject &root)
 {
-    JsonReader reader(root, QStringLiteral("discovery.highQualityTags"));
-    const QJsonArray items = reader.array("tags");
-    if (!reader.ok())
-        return Result<QList<HighQualityTag>>::failure(
-            endpointError(ErrorKind::Parse, HighQualityTagsPath, reader.error(), QStringLiteral("discovery.highQualityTags")));
-    if (!reader.has("tags"))
-        return Result<QList<HighQualityTag>>::failure(
-            endpointError(ErrorKind::Parse, HighQualityTagsPath,
-                          QStringLiteral("discovery.highQualityTags.tags: missing array"),
-                          QStringLiteral("discovery.highQualityTags.tags")));
-
-    QList<HighQualityTag> tags;
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        JsonReader item(items.at(i).toObject(),
-                        QStringLiteral("discovery.highQualityTags.tags[%1]").arg(i));
-        HighQualityTag out;
-        out.id = item.integer("id");
-        out.name = item.string("name");
-        out.type = static_cast<int>(item.integer("type"));
-        out.category = static_cast<int>(item.integer("category"));
-        out.hot = item.boolean("hot");
-        if (!item.ok()) {
-            return Result<QList<HighQualityTag>>::failure(
-                endpointError(ErrorKind::Parse, HighQualityTagsPath, item.error(), item.path()));
-        }
-        if (!out.name.isEmpty())
-            tags.append(out);
-    }
-    return Result<QList<HighQualityTag>>::success(tags);
+    return parseListEndpoint<HighQualityTag>(root, "tags", QStringLiteral("discovery.highQualityTags"), HighQualityTagsPath,
+        [](const QJsonObject &obj, const QString &path) -> Result<HighQualityTag> {
+            JsonReader r(obj, path);
+            HighQualityTag out{r.integer("id"), r.string("name"), int(r.integer("type")), int(r.integer("category")), r.boolean("hot")};
+            return r.ok() ? Result<HighQualityTag>::success(std::move(out)) : parseFailure<HighQualityTag>(HighQualityTagsPath, r, path);
+        }, [](const HighQualityTag &t) { return !t.name.isEmpty(); });
 }
 
 Result<QList<Banner>> parseBanners(const QJsonObject &root)
 {
-    JsonReader reader(root, QStringLiteral("discovery.banners"));
-    const QJsonArray items = reader.array("banners");
-    if (!reader.ok())
-        return Result<QList<Banner>>::failure(
-            endpointError(ErrorKind::Parse, BannersPath, reader.error(), QStringLiteral("discovery.banners")));
-    if (!reader.has("banners"))
-        return Result<QList<Banner>>::failure(
-            endpointError(ErrorKind::Parse, BannersPath,
-                          QStringLiteral("discovery.banners.banners: missing array"),
-                          QStringLiteral("discovery.banners.banners")));
-
-    QList<Banner> banners;
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        JsonReader item(items.at(i).toObject(),
-                        QStringLiteral("discovery.banners.banners[%1]").arg(i));
-        Banner out;
-        out.typeTitle = item.string("typeTitle");
-        out.imageUrl = item.string("imageUrl");
-        out.url = item.string("url");
-        out.targetType = static_cast<int>(item.integer("targetType"));
-        out.targetId = item.integer("targetId");
-        if (!item.ok())
-            return Result<QList<Banner>>::failure(
-                endpointError(ErrorKind::Parse, BannersPath, item.error(), item.path()));
-        if (!out.imageUrl.isEmpty())
-            banners.append(out);
-    }
-    return Result<QList<Banner>>::success(banners);
+    return parseListEndpoint<Banner>(root, "banners", QStringLiteral("discovery.banners"), BannersPath,
+        [](const QJsonObject &obj, const QString &path) -> Result<Banner> {
+            JsonReader r(obj, path);
+            Banner out{r.string("typeTitle"), r.string("imageUrl"), r.string("url"), int(r.integer("targetType")), r.integer("targetId")};
+            return r.ok() ? Result<Banner>::success(std::move(out)) : parseFailure<Banner>(BannersPath, r, path);
+        }, [](const Banner &b) { return !b.imageUrl.isEmpty(); });
 }
 
-void fetchNewSongs(NcmClient &client, int limit, QObject *context,
-                   NewSongsCallback callback)
+void fetchNewSongs(NcmClient &client, int limit, QObject *context, NewSongsCallback cb)
 {
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("type"), QStringLiteral("recommend"));
-    form.addQueryItem(QStringLiteral("limit"), QString::number(std::max(1, limit)));
-    form.addQueryItem(QStringLiteral("areaId"), QStringLiteral("0"));
-    postFormJson(client, context, QString::fromLatin1(NewSongsPath), form,
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<QList<NewSong>>::failure(root.error));
-            return;
-        }
-        callback(parseNewSongs(*root.value));
-    });
+    fetchPostForm<QList<NewSong>>(client, context, QString::fromLatin1(NewSongsPath),
+        buildForm({{"type", QStringLiteral("recommend")}, {"limit", QString::number(std::max(1, limit))}, {"areaId", QStringLiteral("0")}}),
+        false, parseNewSongs, std::move(cb));
 }
 
-void fetchNewAlbums(NcmClient &client, int limit, int offset, QString area,
-                    QObject *context, NewAlbumsCallback callback)
+void fetchNewAlbums(NcmClient &client, int limit, int offset, QString area, QObject *context, NewAlbumsCallback cb)
 {
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("limit"), QString::number(std::max(1, limit)));
-    form.addQueryItem(QStringLiteral("offset"), QString::number(std::max(0, offset)));
-    form.addQueryItem(QStringLiteral("total"), QStringLiteral("true"));
-    form.addQueryItem(QStringLiteral("area"), area.isEmpty() ? QStringLiteral("ALL") : area);
-    postFormJson(client, context, QString::fromLatin1(NewAlbumsPath), form,
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<QList<NewAlbum>>::failure(root.error));
-            return;
-        }
-        callback(parseNewAlbums(*root.value));
-    });
+    fetchPostForm<QList<NewAlbum>>(client, context, QString::fromLatin1(NewAlbumsPath),
+        buildForm({{"limit", QString::number(std::max(1, limit))}, {"offset", QString::number(std::max(0, offset))},
+                   {"total", QStringLiteral("true")}, {"area", area.isEmpty() ? QStringLiteral("ALL") : area}}),
+        false, parseNewAlbums, std::move(cb));
 }
 
-void fetchHighQualityPlaylists(NcmClient &client, QString cat, int limit, qint64 before,
-                               QObject *context, HighQualityPlaylistsCallback callback)
+void fetchHighQualityPlaylists(NcmClient &client, QString cat, int limit, qint64 before, QObject *context, HighQualityPlaylistsCallback cb)
 {
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("cat"), cat.isEmpty() ? QStringLiteral("全部") : cat);
-    form.addQueryItem(QStringLiteral("limit"), QString::number(std::max(1, limit)));
-    form.addQueryItem(QStringLiteral("lasttime"), QString::number(std::max<qint64>(0, before)));
-    form.addQueryItem(QStringLiteral("total"), QStringLiteral("true"));
-    postFormJson(client, context, QString::fromLatin1(HighQualityPath), form,
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<HighQualityPlaylistPage>::failure(root.error));
-            return;
-        }
-        callback(parseHighQualityPlaylists(*root.value));
-    });
+    fetchPostForm<HighQualityPlaylistPage>(client, context, QString::fromLatin1(HighQualityPath),
+        buildForm({{"cat", cat.isEmpty() ? QStringLiteral("全部") : cat}, {"limit", QString::number(std::max(1, limit))},
+                   {"lasttime", QString::number(std::max<qint64>(0, before))}, {"total", QStringLiteral("true")}}),
+        false, [](const QJsonObject &root) {
+            auto page = parseHighQualityPlaylists(root);
+            if (page) page.value->items.removeIf([](const HighQualityPlaylist &p) { return p.id <= 0; });
+            return page;
+        }, std::move(cb));
 }
 
-void fetchHighQualityTags(NcmClient &client, QObject *context,
-                          HighQualityTagsCallback callback)
-{
-    postFormJson(client, context, QString::fromLatin1(HighQualityTagsPath), {},
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<QList<HighQualityTag>>::failure(root.error));
-            return;
-        }
-        callback(parseHighQualityTags(*root.value));
-    });
-}
+void fetchHighQualityTags(NcmClient &client, QObject *context, HighQualityTagsCallback cb)
+{ fetchPostForm<QList<HighQualityTag>>(client, context, QString::fromLatin1(HighQualityTagsPath), {}, false, parseHighQualityTags, std::move(cb)); }
 
-void fetchBanners(NcmClient &client, QObject *context, BannersCallback callback)
-{
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("clientType"), QStringLiteral("pc"));
-    postFormJson(client, context, QString::fromLatin1(BannersPath), form,
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<QList<Banner>>::failure(root.error));
-            return;
-        }
-        callback(parseBanners(*root.value));
-    });
-}
+void fetchBanners(NcmClient &client, QObject *context, BannersCallback cb)
+{ fetchPostForm<QList<Banner>>(client, context, QString::fromLatin1(BannersPath), buildForm({{"clientType", QStringLiteral("pc")}}), false, parseBanners, std::move(cb)); }
 
 Result<PlaylistCatalogue> parsePlaylistCatalogue(const QJsonObject &root)
 {
     const QString rootPath = QStringLiteral("discovery.playlistCatalogue");
-    JsonReader reader(root, rootPath);
-    PlaylistCatalogue out;
-
-    const QJsonObject all = reader.object("all");
-    JsonReader allReader(all, rootPath + QStringLiteral(".all"));
-    out.allName = allReader.string("name");
-    if (!allReader.ok())
-        return Result<PlaylistCatalogue>::failure(
-            endpointError(ErrorKind::Parse, CataloguePath, allReader.error(),
-                          rootPath + QStringLiteral(".all")));
-
+    JsonReader reader(root, rootPath), allReader(reader.object("all"), fieldPath(rootPath, "all"));
+    PlaylistCatalogue out{allReader.string("name"), {}};
+    if (!allReader.ok()) return parseFailure<PlaylistCatalogue>(CataloguePath, allReader, fieldPath(rootPath, "all"));
     const QJsonArray sub = reader.array("sub");
-    if (!reader.ok())
-        return Result<PlaylistCatalogue>::failure(
-            endpointError(ErrorKind::Parse, CataloguePath, reader.error(),
-                          rootPath + QStringLiteral(".sub")));
-    out.tags.reserve(sub.size());
-    for (qsizetype i = 0; i < sub.size(); ++i) {
-        const QString path = rootPath + QStringLiteral(".sub[%1]").arg(i);
-        if (!sub.at(i).isObject())
-            return Result<PlaylistCatalogue>::failure(
-                endpointError(ErrorKind::Parse, CataloguePath,
-                              path + QStringLiteral(": expected object"), path));
-        JsonReader item(sub.at(i).toObject(), path);
-        PlaylistCatalogueTag tag;
-        tag.name = item.string("name");
-        tag.category = static_cast<int>(item.integer("category"));
-        tag.count = item.integer("resourceCount");
-        tag.hot = item.boolean("hot");
-        if (!item.ok())
-            return Result<PlaylistCatalogue>::failure(
-                endpointError(ErrorKind::Parse, CataloguePath, item.error(), path));
-        if (!tag.name.isEmpty())
-            out.tags.append(std::move(tag));
-    }
+    if (!reader.ok()) return parseFailure<PlaylistCatalogue>(CataloguePath, reader, fieldPath(rootPath, "sub"));
+    auto parsed = parseObjectArray<PlaylistCatalogueTag>(sub, fieldPath(rootPath, "sub"), QString::fromLatin1(CataloguePath),
+        [](const QJsonObject &obj, const QString &path) -> Result<PlaylistCatalogueTag> {
+            JsonReader item(obj, path);
+            PlaylistCatalogueTag tag{item.string("name"), int(item.integer("category")), item.integer("resourceCount"), item.boolean("hot")};
+            return item.ok() ? Result<PlaylistCatalogueTag>::success(std::move(tag)) : parseFailure<PlaylistCatalogueTag>(CataloguePath, item, path);
+        }, [](const PlaylistCatalogueTag &t) { return !t.name.isEmpty(); });
+    if (!parsed) return Result<PlaylistCatalogue>::failure(parsed.error);
+    out.tags = std::move(*parsed.value);
     return Result<PlaylistCatalogue>::success(std::move(out));
 }
 
-void fetchPlaylistCatalogue(NcmClient &client, QObject *context,
-                            PlaylistCatalogueCallback callback)
-{
-    if (!callback)
-        return;
-    getJson(client, context, QString::fromLatin1(CataloguePath), {}, false,
-            [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<PlaylistCatalogue>::failure(root.error));
-            return;
-        }
-        callback(parsePlaylistCatalogue(*root.value));
-    });
-}
-
+void fetchPlaylistCatalogue(NcmClient &client, QObject *context, PlaylistCatalogueCallback cb)
+{ fetchGet<PlaylistCatalogue>(client, context, QString::fromLatin1(CataloguePath), {}, false, parsePlaylistCatalogue, std::move(cb)); }
 } // namespace ncm::sdk

@@ -13,6 +13,20 @@ namespace ncm::sdk {
 
 // 从 [{"name": "..."}] 数组取出非空名称；SDK 的曲目/节目共用的一个实现。
 QStringList objectNameList(const QJsonArray &objects);
+qint64 numericId(const QJsonObject &object, const char *key);
+QString optionalString(const QJsonObject &object, const char *key);
+QJsonObject decodeJsonObject(const QString &encoded);
+
+inline QString fieldPath(const QString &objectPath, const char *key)
+{
+    return objectPath.isEmpty() ? QString::fromLatin1(key)
+                                : objectPath + QLatin1Char('.') + QLatin1String(key);
+}
+
+inline QString indexedPath(const QString &arrayPath, qsizetype index)
+{
+    return arrayPath + QLatin1Char('[') + QString::number(index) + QLatin1Char(']');
+}
 
 class JsonReader {
 public:
@@ -31,14 +45,16 @@ public:
 
     bool ok() const { return m_error.isEmpty(); }
     QString error() const { return m_error; }
+    QString errorPath() const { return m_errorPath.isEmpty() ? m_path : m_errorPath; }
     QString path() const { return m_path; }
     // 解析器自己的业务校验：例如 id<=0 时调用 fail("songId must be positive")。
-    void fail(QString message);
+    void fail(QString message, QString path = {});
 
 private:
     QJsonObject m_object;
     QString m_path;
     QString m_error;
+    QString m_errorPath;
     QString childPath(const char *key) const;
     void typeError(const char *key, const char *expected);
 };

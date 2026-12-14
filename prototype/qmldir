@@ -71,6 +71,8 @@ ListenTogetherLink ListenTogetherLink.qml
 ListenPopup ListenPopup.qml
 QrCode QrCode.qml
 AppScrollBar AppScrollBar.qml
+AppListView AppListView.qml
+AppGridView AppGridView.qml
 VoiceClip VoiceClip.qml
 SimVoice SimVoice.qml
 CommentsPane CommentsPane.qml

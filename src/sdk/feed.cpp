@@ -6,384 +6,169 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QJsonValue>
 #include <QUrlQuery>
-#include <utility>
 
 namespace ncm::sdk {
 namespace {
+constexpr auto PersonalizedMvsPath = "api/personalized/mv", PrivateContentsPath = "api/personalized/privatecontent", HomepagePath = "api/homepage/block/page";
 
-constexpr auto PersonalizedMvsPath = "api/personalized/mv";
-constexpr auto PrivateContentsPath = "api/personalized/privatecontent";
-constexpr auto HomepagePath = "api/homepage/block/page";
-
-Error objectFailure(const char *endpoint, const QString &path)
+template <typename T>
+Result<QJsonObject> subObject(JsonReader &parent, const char *key, const QString &failPath, const char *ep)
 {
-    return endpointError(ErrorKind::Parse, endpoint,
-                         path + QStringLiteral(": expected object"), path);
+    const QJsonObject child = parent.object(key);
+    return parent.ok() ? Result<QJsonObject>::success(child) : Result<QJsonObject>::failure(parseFailure<T>(ep, parent, failPath).error);
 }
 
-// Homepage ids are strings in the current API, but the endpoint occasionally
-// serves numbers; keep both shapes without weakening JsonReader's field typing.
-qint64 numericId(const QJsonObject &object, const char *key)
+Result<PersonalizedMv> mvFrom(const QJsonObject &obj, const QString &path)
 {
-    const QJsonValue value = object.value(QLatin1String(key));
-    if (value.isDouble())
-        return static_cast<qint64>(value.toDouble());
-    if (value.isString()) {
-        bool ok = false;
-        const qint64 id = value.toString().toLongLong(&ok);
-        return ok ? id : 0;
-    }
-    return 0;
+    JsonReader r(obj, path);
+    PersonalizedMv mv{r.integer("id"), int(r.integer("type")), r.string("name"), r.string("copywriter"), r.string("picUrl"),
+                      r.integer("duration") / 1000, r.integer("playCount"), r.integer("artistId"), r.string("artistName"),
+                      objectNameList(r.array("artists")), r.string("alg")};
+    return r.ok() ? Result<PersonalizedMv>::success(mv) : parseFailure<PersonalizedMv>(PersonalizedMvsPath, r, path);
 }
 
-Result<PersonalizedMv> mvFrom(const QJsonObject &object, const QString &path,
-                              const char *endpoint)
+Result<PrivateContent> privateContentFrom(const QJsonObject &obj, const QString &path)
 {
-    JsonReader reader(object, path);
-    PersonalizedMv mv;
-    mv.id = reader.integer("id");
-    mv.type = static_cast<int>(reader.integer("type"));
-    mv.name = reader.string("name");
-    mv.copywriter = reader.string("copywriter");
-    mv.cover = reader.string("picUrl");
-    mv.duration = reader.integer("duration") / 1000;
-    mv.playCount = reader.integer("playCount");
-    mv.artistId = reader.integer("artistId");
-    mv.artistName = reader.string("artistName");
-    mv.artists = objectNameList(reader.array("artists"));
-    mv.alg = reader.string("alg");
-    if (!reader.ok())
-        return parseFailure<PersonalizedMv>(endpoint, reader, path);
-    return Result<PersonalizedMv>::success(mv);
+    JsonReader r(obj, path);
+    PrivateContent c{r.integer("id"), int(r.integer("type")), r.string("name"), r.string("copywriter"),
+                     r.string("picUrl"), r.string("sPicUrl"), r.string("url"), r.string("alg")};
+    return r.ok() ? Result<PrivateContent>::success(c) : parseFailure<PrivateContent>(PrivateContentsPath, r, path);
 }
 
-Result<PrivateContent> privateContentFrom(const QJsonObject &object, const QString &path,
-                                          const char *endpoint)
+Result<HomepageCard> bannerFrom(const QJsonObject &obj, const QString &path)
 {
-    JsonReader reader(object, path);
-    PrivateContent content;
-    content.id = reader.integer("id");
-    content.type = static_cast<int>(reader.integer("type"));
-    content.name = reader.string("name");
-    content.copywriter = reader.string("copywriter");
-    content.cover = reader.string("picUrl");
-    content.smallCover = reader.string("sPicUrl");
-    content.url = reader.string("url");
-    content.alg = reader.string("alg");
-    if (!reader.ok())
-        return parseFailure<PrivateContent>(endpoint, reader, path);
-    return Result<PrivateContent>::success(content);
+    JsonReader r(obj, path);
+    HomepageCard c;
+    c.id = numericId(obj, "bannerId"); c.type = QStringLiteral("banner");
+    c.title = r.string("typeTitle"); c.subtitle = r.string("mainTitle"); c.cover = r.string("pic"); c.action = r.string("url");
+    return r.ok() ? Result<HomepageCard>::success(c) : parseFailure<HomepageCard>(HomepagePath, r, path);
 }
 
-Result<HomepageCard> bannerFrom(const QJsonObject &object, const QString &path,
-                                const char *endpoint)
+Result<QString> readUiTitle(JsonReader &uiReader, const QString &uiPath, const char *key, bool fallbackDesc, const QString &errPath)
 {
-    JsonReader reader(object, path);
-    HomepageCard card;
-    card.id = numericId(object, "bannerId");
-    card.type = QStringLiteral("banner");
-    card.title = reader.string("typeTitle");
-    card.subtitle = reader.string("mainTitle");
-    card.cover = reader.string("pic");
-    card.action = reader.string("url");
-    if (!reader.ok())
-        return parseFailure<HomepageCard>(endpoint, reader, path);
-    return Result<HomepageCard>::success(card);
+    const auto obj = subObject<QString>(uiReader, key, errPath, HomepagePath);
+    if (!obj) return Result<QString>::failure(obj.error);
+    JsonReader r(*obj.value, fieldPath(uiPath, key));
+    QString title = r.string("title");
+    if (fallbackDesc && title.isEmpty()) title = r.string("titleDesc");
+    return r.ok() ? Result<QString>::success(title) : parseFailure<QString>(HomepagePath, r, errPath);
 }
 
-Result<HomepageCard> cardFrom(const QJsonObject &object, const QString &path,
-                              const QString &section, const char *endpoint)
+Result<HomepageCard> cardFrom(const QJsonObject &obj, const QString &path, const QString &section)
 {
-    JsonReader reader(object, path);
-    HomepageCard card;
-    card.section = section;
-    card.id = numericId(object, "resourceId");
-    card.type = reader.string("resourceType");
-    card.action = reader.string("action");
-    if (card.action.isEmpty())
-        card.action = reader.string("resourceUrl");
-    if (!reader.ok())
-        return parseFailure<HomepageCard>(endpoint, reader, path);
+    JsonReader reader(obj, path);
+    HomepageCard card; card.section = section; card.id = numericId(obj, "resourceId"); card.type = reader.string("resourceType");
+    card.action = reader.string("action"); if (card.action.isEmpty()) card.action = reader.string("resourceUrl");
+    const auto ui = subObject<HomepageCard>(reader, "uiElement", path, HomepagePath);
+    if (!ui) return Result<HomepageCard>::failure(ui.error);
 
-    const QJsonObject ui = reader.object("uiElement");
-    JsonReader uiReader(ui, path + QStringLiteral(".uiElement"));
-    if (!reader.ok() || !uiReader.ok())
-        return parseFailure<HomepageCard>(endpoint,
-                                          reader.ok() ? uiReader : reader, path);
+    const QString uiPath = fieldPath(path, "uiElement");
+    JsonReader uiReader(*ui.value, uiPath);
+    const auto title = readUiTitle(uiReader, uiPath, "mainTitle", true, path);
+    if (!title) return Result<HomepageCard>::failure(title.error);
+    const auto subtitle = readUiTitle(uiReader, uiPath, "subTitle", false, path);
+    if (!subtitle) return Result<HomepageCard>::failure(subtitle.error);
+    const auto image = subObject<HomepageCard>(uiReader, "image", path, HomepagePath);
+    if (!image) return Result<HomepageCard>::failure(image.error);
+    JsonReader imageReader(*image.value, fieldPath(uiPath, "image"));
+    card.title = *title.value; card.subtitle = *subtitle.value; card.cover = imageReader.string("imageUrl"); card.labels = uiReader.stringList("labelTexts");
+    if (!imageReader.ok()) return parseFailure<HomepageCard>(HomepagePath, imageReader, path);
+    if (!uiReader.ok()) return parseFailure<HomepageCard>(HomepagePath, uiReader, path);
 
-    const QJsonObject mainTitle = uiReader.object("mainTitle");
-    JsonReader titleReader(mainTitle, path + QStringLiteral(".uiElement.mainTitle"));
-    if (!uiReader.ok() || !titleReader.ok())
-        return parseFailure<HomepageCard>(endpoint,
-                                          uiReader.ok() ? titleReader : uiReader, path);
-    card.title = titleReader.string("title");
-    if (card.title.isEmpty())
-        card.title = titleReader.string("titleDesc");
-    if (!titleReader.ok())
-        return parseFailure<HomepageCard>(endpoint, titleReader, path);
-
-    const QJsonObject subTitle = uiReader.object("subTitle");
-    JsonReader subTitleReader(subTitle, path + QStringLiteral(".uiElement.subTitle"));
-    if (!uiReader.ok() || !subTitleReader.ok())
-        return parseFailure<HomepageCard>(endpoint,
-                                          uiReader.ok() ? subTitleReader : uiReader, path);
-    card.subtitle = subTitleReader.string("title");
-    if (!subTitleReader.ok())
-        return parseFailure<HomepageCard>(endpoint, subTitleReader, path);
-
-    const QJsonObject image = uiReader.object("image");
-    JsonReader imageReader(image, path + QStringLiteral(".uiElement.image"));
-    if (!uiReader.ok() || !imageReader.ok())
-        return parseFailure<HomepageCard>(endpoint,
-                                          uiReader.ok() ? imageReader : uiReader, path);
-    card.cover = imageReader.string("imageUrl");
-    card.labels = uiReader.stringList("labelTexts");
-    if (!imageReader.ok() || !uiReader.ok())
-        return parseFailure<HomepageCard>(endpoint,
-                                          imageReader.ok() ? uiReader : imageReader, path);
-
-    const QJsonObject ext = reader.object("resourceExtInfo");
-    JsonReader extReader(ext, path + QStringLiteral(".resourceExtInfo"));
-    if (!reader.ok() || !extReader.ok())
-        return parseFailure<HomepageCard>(endpoint,
-                                          reader.ok() ? extReader : reader, path);
-    card.playCount = extReader.integer("playCount");
-    card.artists = objectNameList(extReader.array("artists"));
-    if (!extReader.ok())
-        return parseFailure<HomepageCard>(endpoint, extReader, path);
-
+    const auto ext = subObject<HomepageCard>(reader, "resourceExtInfo", path, HomepagePath);
+    if (!ext) return Result<HomepageCard>::failure(ext.error);
+    JsonReader extReader(*ext.value, fieldPath(path, "resourceExtInfo"));
+    card.playCount = extReader.integer("playCount"); card.artists = objectNameList(extReader.array("artists"));
+    if (!extReader.ok()) return parseFailure<HomepageCard>(HomepagePath, extReader, path);
     if (card.artists.isEmpty()) {
-        const QJsonObject songData = extReader.object("songData");
-        JsonReader songReader(songData,
-                              path + QStringLiteral(".resourceExtInfo.songData"));
-        if (!extReader.ok() || !songReader.ok())
-            return parseFailure<HomepageCard>(endpoint,
-                                              extReader.ok() ? songReader : extReader, path);
+        const auto song = subObject<HomepageCard>(extReader, "songData", path, HomepagePath);
+        if (!song) return Result<HomepageCard>::failure(song.error);
+        JsonReader songReader(*song.value, fieldPath(path, "resourceExtInfo.songData"));
         card.artists = objectNameList(songReader.array("artists"));
-        if (!songReader.ok())
-            return parseFailure<HomepageCard>(endpoint, songReader, path);
+        if (!songReader.ok()) return parseFailure<HomepageCard>(HomepagePath, songReader, path);
     }
-
     return Result<HomepageCard>::success(card);
 }
 
-Result<HomepageBlock> blockFrom(const QJsonObject &object, const QString &path,
-                                const char *endpoint)
+Result<HomepageBlock> blockFrom(const QJsonObject &obj, const QString &path)
 {
-    JsonReader reader(object, path);
-    HomepageBlock block;
-    block.blockCode = reader.string("blockCode");
-    block.showType = reader.string("showType");
-    if (!reader.ok())
-        return parseFailure<HomepageBlock>(endpoint, reader, path);
-
-    const QJsonObject ext = reader.object("extInfo");
-    JsonReader extReader(ext, path + QStringLiteral(".extInfo"));
-    if (!reader.ok() || !extReader.ok())
-        return parseFailure<HomepageBlock>(endpoint,
-                                           reader.ok() ? extReader : reader, path);
+    JsonReader reader(obj, path);
+    HomepageBlock block; block.blockCode = reader.string("blockCode"); block.showType = reader.string("showType");
+    const auto ext = subObject<HomepageBlock>(reader, "extInfo", path, HomepagePath);
+    if (!ext) return Result<HomepageBlock>::failure(ext.error);
+    JsonReader extReader(*ext.value, fieldPath(path, "extInfo"));
     const QJsonArray banners = extReader.array("banners");
-    if (!extReader.ok())
-        return parseFailure<HomepageBlock>(endpoint, extReader, path);
-    for (qsizetype i = 0; i < banners.size(); ++i) {
-        const QString bannerPath = path + QStringLiteral(".extInfo.banners[%1]").arg(i);
-        if (!banners.at(i).isObject())
-            return Result<HomepageBlock>::failure(objectFailure(endpoint, bannerPath));
-        const auto parsed = bannerFrom(banners.at(i).toObject(), bannerPath, endpoint);
-        if (!parsed)
-            return Result<HomepageBlock>::failure(parsed.error);
-        if (!parsed.value->title.isEmpty() || !parsed.value->cover.isEmpty())
-            block.cards.append(*parsed.value);
-    }
+    if (!extReader.ok()) return parseFailure<HomepageBlock>(HomepagePath, extReader, path);
+    auto parsedBanners = parseObjectArray<HomepageCard>(banners, fieldPath(path, "extInfo.banners"), HomepagePath,
+        [](const QJsonObject &o, const QString &p) { return bannerFrom(o, p); },
+        [](const HomepageCard &c) { return !c.title.isEmpty() || !c.cover.isEmpty(); });
+    if (!parsedBanners) return Result<HomepageBlock>::failure(parsedBanners.error);
+    block.cards.append(*parsedBanners.value);
 
     const QJsonArray creatives = reader.array("creatives");
-    if (!reader.ok())
-        return parseFailure<HomepageBlock>(endpoint, reader, path);
+    if (!reader.ok()) return parseFailure<HomepageBlock>(HomepagePath, reader, path);
     for (qsizetype c = 0; c < creatives.size(); ++c) {
-        const QString creativePath = path + QStringLiteral(".creatives[%1]").arg(c);
-        if (!creatives.at(c).isObject())
-            return Result<HomepageBlock>::failure(objectFailure(endpoint, creativePath));
-        JsonReader creativeReader(creatives.at(c).toObject(), creativePath);
-
-        const QJsonObject creativeUi = creativeReader.object("uiElement");
-        JsonReader creativeUiReader(creativeUi, creativePath + QStringLiteral(".uiElement"));
-        if (!creativeReader.ok() || !creativeUiReader.ok())
-            return parseFailure<HomepageBlock>(endpoint,
-                                               creativeReader.ok() ? creativeUiReader
-                                                                   : creativeReader,
-                                               creativePath);
-        const QJsonObject creativeTitle = creativeUiReader.object("mainTitle");
-        JsonReader creativeTitleReader(
-            creativeTitle, creativePath + QStringLiteral(".uiElement.mainTitle"));
-        if (!creativeUiReader.ok() || !creativeTitleReader.ok())
-            return parseFailure<HomepageBlock>(endpoint,
-                                               creativeUiReader.ok() ? creativeTitleReader
-                                                                     : creativeUiReader,
-                                               creativePath);
-        const QString section = creativeTitleReader.string("title");
-        if (!creativeTitleReader.ok())
-            return parseFailure<HomepageBlock>(endpoint, creativeTitleReader, creativePath);
-
-        const QJsonArray resources = creativeReader.array("resources");
-        if (!creativeReader.ok())
-            return parseFailure<HomepageBlock>(endpoint, creativeReader, creativePath);
-        for (qsizetype r = 0; r < resources.size(); ++r) {
-            const QString cardPath =
-                creativePath + QStringLiteral(".resources[%1]").arg(r);
-            if (!resources.at(r).isObject())
-                return Result<HomepageBlock>::failure(objectFailure(endpoint, cardPath));
-            const auto parsed =
-                cardFrom(resources.at(r).toObject(), cardPath, section, endpoint);
-            if (!parsed)
-                return Result<HomepageBlock>::failure(parsed.error);
-            if (!parsed.value->title.isEmpty() || !parsed.value->cover.isEmpty())
-                block.cards.append(*parsed.value);
-        }
+        const QString creativePath = indexedPath(fieldPath(path, "creatives"), c);
+        if (!creatives.at(c).isObject()) return itemTypeFailure<HomepageBlock>(HomepagePath, creativePath);
+        JsonReader cr(creatives.at(c).toObject(), creativePath);
+        const auto cui = subObject<HomepageBlock>(cr, "uiElement", creativePath, HomepagePath);
+        if (!cui) return Result<HomepageBlock>::failure(cui.error);
+        JsonReader uiReader(*cui.value, fieldPath(creativePath, "uiElement"));
+        const auto section = readUiTitle(uiReader, fieldPath(creativePath, "uiElement"), "mainTitle", false, creativePath);
+        if (!section) return Result<HomepageBlock>::failure(section.error);
+        const QJsonArray resources = cr.array("resources");
+        if (!cr.ok()) return parseFailure<HomepageBlock>(HomepagePath, cr, creativePath);
+        auto cards = parseObjectArray<HomepageCard>(resources, fieldPath(creativePath, "resources"), HomepagePath,
+            [&](const QJsonObject &o, const QString &p) { return cardFrom(o, p, *section.value); },
+            [](const HomepageCard &card) { return !card.title.isEmpty() || !card.cover.isEmpty(); });
+        if (!cards) return Result<HomepageBlock>::failure(cards.error);
+        block.cards.append(*cards.value);
     }
-
     return Result<HomepageBlock>::success(block);
 }
-
 } // namespace
 
 Result<QList<PersonalizedMv>> parsePersonalizedMvs(const QJsonObject &root)
 {
-    JsonReader reader(root);
-    const QJsonArray items = reader.array("result");
-    if (!reader.ok())
-        return parseFailure<QList<PersonalizedMv>>(PersonalizedMvsPath, reader,
-                                                   QStringLiteral("result"));
-    if (!reader.has("result"))
-        return missingFailure<QList<PersonalizedMv>>(PersonalizedMvsPath,
-                                                     QStringLiteral("result"), "array");
-
-    QList<PersonalizedMv> mvs;
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        const QString path = QStringLiteral("result[%1]").arg(i);
-        if (!items.at(i).isObject())
-            return Result<QList<PersonalizedMv>>::failure(
-                objectFailure(PersonalizedMvsPath, path));
-        const auto parsed = mvFrom(items.at(i).toObject(), path, PersonalizedMvsPath);
-        if (!parsed)
-            return Result<QList<PersonalizedMv>>::failure(parsed.error);
-        if (parsed.value->id > 0)
-            mvs.append(*parsed.value);
-    }
-    return Result<QList<PersonalizedMv>>::success(mvs);
+    return parseListEndpoint<PersonalizedMv>(root, "result", {}, PersonalizedMvsPath, mvFrom, [](const PersonalizedMv &m) { return m.id > 0; });
 }
 
 Result<QList<PrivateContent>> parsePrivateContents(const QJsonObject &root)
 {
-    JsonReader reader(root);
-    const QJsonArray items = reader.array("result");
-    if (!reader.ok())
-        return parseFailure<QList<PrivateContent>>(PrivateContentsPath, reader,
-                                                   QStringLiteral("result"));
-    if (!reader.has("result"))
-        return missingFailure<QList<PrivateContent>>(PrivateContentsPath,
-                                                     QStringLiteral("result"), "array");
-
-    QList<PrivateContent> contents;
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        const QString path = QStringLiteral("result[%1]").arg(i);
-        if (!items.at(i).isObject())
-            return Result<QList<PrivateContent>>::failure(
-                objectFailure(PrivateContentsPath, path));
-        const auto parsed =
-            privateContentFrom(items.at(i).toObject(), path, PrivateContentsPath);
-        if (!parsed)
-            return Result<QList<PrivateContent>>::failure(parsed.error);
-        if (parsed.value->id > 0)
-            contents.append(*parsed.value);
-    }
-    return Result<QList<PrivateContent>>::success(contents);
+    return parseListEndpoint<PrivateContent>(root, "result", {}, PrivateContentsPath, privateContentFrom, [](const PrivateContent &c) { return c.id > 0; });
 }
 
 Result<HomepageBlockPage> parseHomepageBlockPage(const QJsonObject &root)
 {
-    JsonReader reader(root);
-    const QJsonObject data = reader.object("data");
-    if (!reader.ok())
-        return parseFailure<HomepageBlockPage>(HomepagePath, reader,
-                                               QStringLiteral("data"));
-    if (!reader.has("data"))
-        return missingFailure<HomepageBlockPage>(HomepagePath, QStringLiteral("data"),
-                                                 "object");
-
-    JsonReader dataReader(data, QStringLiteral("data"));
-    const QJsonArray blocks = dataReader.array("blocks");
-    if (!dataReader.ok())
-        return parseFailure<HomepageBlockPage>(HomepagePath, dataReader,
-                                               QStringLiteral("data.blocks"));
-    if (!dataReader.has("blocks"))
-        return missingFailure<HomepageBlockPage>(HomepagePath,
-                                                 QStringLiteral("data.blocks"), "array");
-
-    HomepageBlockPage page;
-    page.cursor = dataReader.string("cursor");
-    page.hasMore = dataReader.boolean("hasMore");
-    if (!dataReader.ok())
-        return parseFailure<HomepageBlockPage>(HomepagePath, dataReader,
-                                               QStringLiteral("data"));
-
-    for (qsizetype i = 0; i < blocks.size(); ++i) {
-        const QString path = QStringLiteral("data.blocks[%1]").arg(i);
-        if (!blocks.at(i).isObject())
-            return Result<HomepageBlockPage>::failure(
-                objectFailure(HomepagePath, path));
-        const auto parsed = blockFrom(blocks.at(i).toObject(), path, HomepagePath);
-        if (!parsed)
-            return Result<HomepageBlockPage>::failure(parsed.error);
-        if (!parsed.value->blockCode.isEmpty())
-            page.blocks.append(*parsed.value);
-    }
-    return Result<HomepageBlockPage>::success(page);
+    const auto data = requireObject(root, "data", {}, HomepagePath);
+    if (!data) return Result<HomepageBlockPage>::failure(data.error);
+    const auto blocks = requireArray(*data.value, "blocks", QStringLiteral("data"), HomepagePath);
+    if (!blocks) return Result<HomepageBlockPage>::failure(blocks.error);
+    JsonReader r(*data.value, QStringLiteral("data"));
+    HomepageBlockPage page{{}, r.string("cursor"), r.boolean("hasMore")};
+    if (!r.ok()) return parseFailure<HomepageBlockPage>(HomepagePath, r, QStringLiteral("data"));
+    auto parsed = parseObjectArray<HomepageBlock>(*blocks.value, QStringLiteral("data.blocks"), HomepagePath, blockFrom,
+        [](const HomepageBlock &b) { return !b.blockCode.isEmpty(); });
+    if (!parsed) return Result<HomepageBlockPage>::failure(parsed.error);
+    page.blocks = std::move(*parsed.value);
+    return Result<HomepageBlockPage>::success(std::move(page));
 }
 
-void fetchPersonalizedMvs(NcmClient &client, QObject *context,
-                          PersonalizedMvsCallback callback)
+void fetchPersonalizedMvs(NcmClient &client, QObject *context, PersonalizedMvsCallback cb)
 {
-    postFormJson(client, context, QString::fromLatin1(PersonalizedMvsPath), {},
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<QList<PersonalizedMv>>::failure(root.error));
-            return;
-        }
-        callback(parsePersonalizedMvs(*root.value));
-    }, client.hasMusicU());
+    fetchPostForm<QList<PersonalizedMv>>(client, context, QString::fromLatin1(PersonalizedMvsPath), {}, client.hasMusicU(), parsePersonalizedMvs, std::move(cb));
 }
 
-void fetchPrivateContents(NcmClient &client, QObject *context,
-                          PrivateContentsCallback callback)
+void fetchPrivateContents(NcmClient &client, QObject *context, PrivateContentsCallback cb)
 {
-    postFormJson(client, context, QString::fromLatin1(PrivateContentsPath), {},
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<QList<PrivateContent>>::failure(root.error));
-            return;
-        }
-        callback(parsePrivateContents(*root.value));
-    }, client.hasMusicU());
+    fetchPostForm<QList<PrivateContent>>(client, context, QString::fromLatin1(PrivateContentsPath), {}, client.hasMusicU(), parsePrivateContents, std::move(cb));
 }
 
-void fetchHomepageBlockPage(NcmClient &client, bool refresh, QString cursor,
-                            QObject *context, HomepageBlockPageCallback callback)
+void fetchHomepageBlockPage(NcmClient &client, bool refresh, QString cursor, QObject *context, HomepageBlockPageCallback cb)
 {
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("refresh"),
-                      refresh ? QStringLiteral("true") : QStringLiteral("false"));
-    if (!cursor.isEmpty())
-        form.addQueryItem(QStringLiteral("cursor"), cursor);
-    postFormJson(client, context, QString::fromLatin1(HomepagePath), form,
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<HomepageBlockPage>::failure(root.error));
-            return;
-        }
-        callback(parseHomepageBlockPage(*root.value));
-    }, client.hasMusicU());
+    fetchPostForm<HomepageBlockPage>(client, context, QString::fromLatin1(HomepagePath),
+        buildForm({{"refresh", refresh ? QStringLiteral("true") : QStringLiteral("false")}, {"cursor", cursor}}),
+        client.hasMusicU(), parseHomepageBlockPage, std::move(cb));
 }
-
 } // namespace ncm::sdk

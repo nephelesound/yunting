@@ -1,9 +1,7 @@
 #include "sdk/listen_together.h"
 
 #include "clientidentity.h"
-
 #include "ncmclient.h"
-
 #include "sdk/sdk_json.h"
 #include "sdk/service.h"
 #include "sdk/user_vip.h"
@@ -27,456 +25,198 @@ constexpr auto SyncPlaylistPath = "api/listen/together/sync/playlist/get";
 constexpr auto HeartbeatPath = "api/listen/together/heartbeat";
 constexpr auto PlayCommandPath = "api/listen/together/play/command/report";
 constexpr auto SyncListCommandPath = "api/listen/together/sync/list/command/report";
+constexpr auto InvitePath = "api/listen/together/multi/invite";
 constexpr auto InviteMessagePath = "api/listen/together/invite/message/send";
 constexpr auto PrivilegePath = "api/listen/together/privilege/get";
 constexpr auto StatisticsPath = "api/listen/together/relation/statistics/get/v2";
 constexpr auto VipGiftPath = "api/listen/together/vip/gift/report";
 constexpr auto SyncNoticePath = "api/listen/together/sync/notice";
-
-// The generic parseListenResult carries no service endpoint; label its errors
-// with the REST namespace. Service callers use the exact endpoint instead.
 constexpr auto ResultPath = "api/listen/together";
 
-QString fieldPath(const QString &objectPath, const char *key)
-{
-    return objectPath + QLatin1Char('.') + QLatin1String(key);
-}
-
-QString indexedPath(const QString &arrayPath, qsizetype index)
-{
-    return arrayPath + QLatin1Char('[') + QString::number(index) + QLatin1Char(']');
-}
-
-QString decodeEndpoint(const char *endpoint)
-{
-    return QString::fromLatin1(endpoint);
-}
+QString compactJson(const QJsonObject &obj) { return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)); }
+QString compactJson(const QJsonArray &arr) { return QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)); }
 
 template <typename T>
-Result<T> invalidRequest(const char *endpoint, QString message)
+Result<T> parseErr(const char *ep, const QString &path, const char *detail)
 {
-    return Result<T>::failure(
-        endpointError(ErrorKind::InvalidRequest, decodeEndpoint(endpoint), std::move(message)));
+    return Result<T>::failure(endpointError(ErrorKind::Parse, QString::fromLatin1(ep), path + QLatin1String(detail), path));
 }
 
-Result<QJsonObject> dataObject(const QJsonObject &root, const char *endpoint,
-                               const QString &rootPath)
+template <typename T, typename Callback>
+bool requireArg(bool ok, const char *ep, const char *msg, Callback &cb)
+{
+    if (ok) return true;
+    cb(Result<T>::failure(endpointError(ErrorKind::InvalidRequest, QString::fromLatin1(ep), QString::fromLatin1(msg))));
+    return false;
+}
+
+Result<QJsonObject> dataObject(const QJsonObject &root, const char *ep, const QString &rootPath)
 {
     const QString path = fieldPath(rootPath, "data");
-    const QJsonValue value = root.value(QStringLiteral("data"));
-    if (value.isUndefined() || value.isNull())
-        return Result<QJsonObject>::failure(endpointError(
-            ErrorKind::Parse, decodeEndpoint(endpoint),
-            path + QStringLiteral(": missing data"), path));
-    if (!value.isObject())
-        return Result<QJsonObject>::failure(endpointError(
-            ErrorKind::Parse, decodeEndpoint(endpoint),
-            path + QStringLiteral(": expected object"), path));
-    return Result<QJsonObject>::success(value.toObject());
+    const QJsonValue v = root.value(QStringLiteral("data"));
+    if (v.isUndefined() || v.isNull()) return missingFailure<QJsonObject>(QString::fromLatin1(ep), path, QStringLiteral("data"));
+    if (!v.isObject()) return itemTypeFailure<QJsonObject>(QString::fromLatin1(ep), path);
+    return Result<QJsonObject>::success(v.toObject());
 }
 
-// Listen-together song ids are numeric strings in the real payload; some
-// clients encode them as JSON numbers. Missing/null ids are absent (0), any
-// other shape is a Parse error at the exact element path.
-Result<qint64> songIdValue(const QJsonValue &value, const QString &path,
-                           const char *endpoint)
+Result<qint64> songIdValue(const QJsonValue &v, const QString &path, const char *ep)
 {
-    if (value.isUndefined() || value.isNull())
-        return Result<qint64>::success(0);
-    if (value.isDouble())
-        return Result<qint64>::success(static_cast<qint64>(value.toDouble()));
-    if (value.isString()) {
-        bool ok = false;
-        const qint64 id = value.toString().toLongLong(&ok);
-        if (ok)
-            return Result<qint64>::success(id);
-        return Result<qint64>::failure(endpointError(
-            ErrorKind::Parse, decodeEndpoint(endpoint),
-            path + QStringLiteral(": expected numeric id"), path));
-    }
-    return Result<qint64>::failure(endpointError(
-        ErrorKind::Parse, decodeEndpoint(endpoint),
-        path + QStringLiteral(": expected string or number"), path));
+    if (v.isUndefined() || v.isNull()) return Result<qint64>::success(0);
+    if (v.isDouble()) return Result<qint64>::success(static_cast<qint64>(v.toDouble()));
+    if (!v.isString()) return parseErr<qint64>(ep, path, ": expected string or number");
+    bool ok = false;
+    const qint64 id = v.toString().toLongLong(&ok);
+    return ok ? Result<qint64>::success(id) : parseErr<qint64>(ep, path, ": expected numeric id");
 }
 
-Result<ListenTogetherRoom> roomFrom(const QJsonObject &object, const QString &path,
-                                    const char *endpoint)
+Result<ListenTogetherUser> userFrom(const QJsonObject &obj, const QString &path, const char *ep)
 {
-    JsonReader reader(object, path);
-    ListenTogetherRoom room;
-    QString badPath;
+    JsonReader r(obj, path);
+    ListenTogetherUser u{r.integer("userId"), r.string("nickname"), r.string("avatarUrl"),
+                         r.object("pendantData").value(QStringLiteral("imageUrl")).toString(),
+                         r.string("identityIcon"), r.string("identityName"), vipLevel(obj)};
+    if (u.identityIcon.isEmpty()) u.identityIcon = r.object("avatarDetail").value(QStringLiteral("identityIconUrl")).toString();
+    return r.ok() ? Result<ListenTogetherUser>::success(std::move(u)) : parseFailure<ListenTogetherUser>(QString::fromLatin1(ep), r);
+}
 
-    room.roomId = reader.string("roomId");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(path, "roomId");
-    room.creatorId = reader.integer("creatorId");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(path, "creatorId");
-    const QJsonArray users = reader.array("roomUsers");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(path, "roomUsers");
-    if (!reader.ok())
-        return parseFailure<ListenTogetherRoom>(decodeEndpoint(endpoint), reader, badPath);
-
-    if (room.roomId.isEmpty()) {
-        const QString roomIdPath = fieldPath(path, "roomId");
-        return Result<ListenTogetherRoom>::failure(endpointError(
-            ErrorKind::Parse, decodeEndpoint(endpoint),
-            roomIdPath + QStringLiteral(": missing roomId"), roomIdPath));
-    }
-
-    const QString usersPath = fieldPath(path, "roomUsers");
-    room.users.reserve(users.size());
-    for (qsizetype i = 0; i < users.size(); ++i) {
-        const QString userPath = indexedPath(usersPath, i);
-        if (!users.at(i).isObject())
-            return itemTypeFailure<ListenTogetherRoom>(decodeEndpoint(endpoint), userPath);
-
-        const QJsonObject object = users.at(i).toObject();
-        JsonReader userReader(object, userPath);
-        ListenTogetherUser user;
-        QString userBadPath;
-        user.userId = userReader.integer("userId");
-        if (!userReader.ok() && userBadPath.isEmpty())
-            userBadPath = fieldPath(userPath, "userId");
-        user.nickname = userReader.string("nickname");
-        if (!userReader.ok() && userBadPath.isEmpty())
-            userBadPath = fieldPath(userPath, "nickname");
-        user.avatar = userReader.string("avatarUrl");
-        if (!userReader.ok() && userBadPath.isEmpty())
-            userBadPath = fieldPath(userPath, "avatarUrl");
-        // Upstream sends pendantData as an object on room members; identityIcon is
-        // sometimes a direct URL field and sometimes inside avatarDetail.
-        const QJsonObject pendant = userReader.object("pendantData");
-        user.pendant = pendant.value(QStringLiteral("imageUrl")).toString();
-        const QJsonObject avatarDetail = userReader.object("avatarDetail");
-        user.identityIcon = userReader.string("identityIcon");
-        if (user.identityIcon.isEmpty())
-            user.identityIcon = avatarDetail.value(QStringLiteral("identityIconUrl")).toString();
-        user.identity = userReader.string("identityName");
-        if (!userReader.ok() && userBadPath.isEmpty())
-            userBadPath = fieldPath(userPath, "identityName");
-        user.vipLevel = vipLevel(object);
-        if (!userReader.ok())
-            return parseFailure<ListenTogetherRoom>(decodeEndpoint(endpoint), userReader,
-                                                   userBadPath);
-        room.users.append(std::move(user));
-    }
+Result<ListenTogetherRoom> roomFrom(const QJsonObject &obj, const QString &path, const char *ep)
+{
+    JsonReader r(obj, path);
+    ListenTogetherRoom room{r.string("roomId"), r.integer("creatorId"), {}};
+    const QJsonArray users = r.array("roomUsers");
+    if (!r.ok()) return parseFailure<ListenTogetherRoom>(QString::fromLatin1(ep), r);
+    if (room.roomId.isEmpty()) return missingFailure<ListenTogetherRoom>(QString::fromLatin1(ep), fieldPath(path, "roomId"), QStringLiteral("roomId"));
+    auto parsed = parseObjectArray<ListenTogetherUser>(users, fieldPath(path, "roomUsers"), QString::fromLatin1(ep),
+        [ep](const QJsonObject &o, const QString &p) { return userFrom(o, p, ep); });
+    if (!parsed) return Result<ListenTogetherRoom>::failure(parsed.error);
+    room.users = std::move(*parsed.value);
     return Result<ListenTogetherRoom>::success(std::move(room));
 }
 
-// room/create and play/invitation/accept share data.roomInfo, but each service
-// must report its own endpoint on parse errors.
-Result<ListenTogetherRoom> roomResponse(const QJsonObject &root, const char *endpoint,
-                                        const QString &rootPath)
+Result<ListenTogetherRoom> roomResponse(const QJsonObject &root, const char *ep, const QString &rootPath)
 {
-    const auto data = dataObject(root, endpoint, rootPath);
-    if (!data)
-        return Result<ListenTogetherRoom>::failure(data.error);
-
-    const QString dataPath = fieldPath(rootPath, "data");
-    const QString roomPath = fieldPath(dataPath, "roomInfo");
-    const QJsonValue roomValue = data.value->value(QStringLiteral("roomInfo"));
-    if (roomValue.isUndefined() || roomValue.isNull())
-        return missingFailure<ListenTogetherRoom>(decodeEndpoint(endpoint), roomPath,
-                                                 QStringLiteral("object"));
-    if (!roomValue.isObject())
-        return itemTypeFailure<ListenTogetherRoom>(decodeEndpoint(endpoint), roomPath);
-    return roomFrom(roomValue.toObject(), roomPath, endpoint);
+    const auto data = dataObject(root, ep, rootPath);
+    if (!data) return Result<ListenTogetherRoom>::failure(data.error);
+    const auto roomObj = requireObject(*data.value, "roomInfo", fieldPath(rootPath, "data"), QString::fromLatin1(ep));
+    return roomObj ? roomFrom(*roomObj.value, fieldPath(fieldPath(rootPath, "data"), "roomInfo"), ep) : Result<ListenTogetherRoom>::failure(roomObj.error);
 }
 
-Result<ListenTogetherCommand> commandFrom(const QJsonObject &object, const QString &path,
-                                          const char *endpoint)
+Result<ListenTogetherCommand> commandFrom(const QJsonObject &obj, const QString &path, const char *ep)
 {
-    JsonReader reader(object, path);
-    ListenTogetherCommand command;
-    QString badPath;
-
-    command.userId = reader.integer("userId");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(path, "userId");
-    command.commandType = reader.string("commandType");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(path, "commandType");
-    command.progress = reader.integer("progress");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(path, "progress");
-    command.playStatus = reader.string("playStatus");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(path, "playStatus");
-    command.clientSeq = reader.integer("clientSeq");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(path, "clientSeq");
-    command.serverSeq = reader.integer("serverSeq");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(path, "serverSeq");
-    if (!reader.ok())
-        return parseFailure<ListenTogetherCommand>(decodeEndpoint(endpoint), reader, badPath);
-
-    const auto former = songIdValue(object.value(QStringLiteral("formerSongId")),
-                                    fieldPath(path, "formerSongId"), endpoint);
-    if (!former)
-        return Result<ListenTogetherCommand>::failure(former.error);
-    command.formerSongId = *former.value;
-
-    const auto target = songIdValue(object.value(QStringLiteral("targetSongId")),
-                                    fieldPath(path, "targetSongId"), endpoint);
-    if (!target)
-        return Result<ListenTogetherCommand>::failure(target.error);
-    command.targetSongId = *target.value;
-
-    return Result<ListenTogetherCommand>::success(std::move(command));
+    JsonReader r(obj, path);
+    ListenTogetherCommand cmd{r.integer("userId"), r.string("commandType"), r.integer("progress"), r.string("playStatus"), 0, 0, r.integer("clientSeq"), r.integer("serverSeq")};
+    if (!r.ok()) return parseFailure<ListenTogetherCommand>(QString::fromLatin1(ep), r);
+    const auto former = songIdValue(obj.value(QStringLiteral("formerSongId")), fieldPath(path, "formerSongId"), ep);
+    if (!former) return Result<ListenTogetherCommand>::failure(former.error);
+    const auto target = songIdValue(obj.value(QStringLiteral("targetSongId")), fieldPath(path, "targetSongId"), ep);
+    if (!target) return Result<ListenTogetherCommand>::failure(target.error);
+    cmd.formerSongId = *former.value; cmd.targetSongId = *target.value;
+    return Result<ListenTogetherCommand>::success(std::move(cmd));
 }
 
-// The web client advertises a song list either as a bare array (older
-// payloads) or as {"changed": bool, "result": [...]}. Missing lists are valid:
-// a room with no queue yet returns no displayList/randomList at all.
-Result<QList<qint64>> songIdList(const QJsonValue &value, const QString &path,
-                                const char *endpoint)
+Result<QList<qint64>> songIdList(const QJsonValue &value, const QString &path, const char *ep, bool unwrapResult, bool dropNonPositive)
 {
-    if (value.isUndefined() || value.isNull())
-        return Result<QList<qint64>>::success({});
-
+    if (value.isUndefined() || value.isNull()) return Result<QList<qint64>>::success({});
     QJsonValue list = value;
     QString listPath = path;
-    if (value.isObject()) {
+    if (unwrapResult && value.isObject()) {
         listPath = fieldPath(path, "result");
         list = value.toObject().value(QStringLiteral("result"));
-        if (list.isUndefined() || list.isNull())
-            return Result<QList<qint64>>::success({});
+        if (list.isUndefined() || list.isNull()) return Result<QList<qint64>>::success({});
     }
-    if (!list.isArray()) {
-        return Result<QList<qint64>>::failure(endpointError(
-            ErrorKind::Parse, decodeEndpoint(endpoint),
-            listPath + QStringLiteral(": expected array"), listPath));
-    }
-
+    if (!list.isArray()) return parseErr<QList<qint64>>(ep, listPath, ": expected array");
+    const QJsonArray arr = list.toArray();
     QList<qint64> ids;
-    const QJsonArray array = list.toArray();
-    ids.reserve(array.size());
-    for (qsizetype i = 0; i < array.size(); ++i) {
-        const auto id = songIdValue(array.at(i), indexedPath(listPath, i), endpoint);
-        if (!id)
-            return Result<QList<qint64>>::failure(id.error);
-        ids.append(*id.value);
+    ids.reserve(arr.size());
+    for (qsizetype i = 0; i < arr.size(); ++i) {
+        const auto id = songIdValue(arr.at(i), indexedPath(listPath, i), ep);
+        if (!id) return Result<QList<qint64>>::failure(id.error);
+        if (!dropNonPositive || *id.value > 0) ids.append(*id.value);
     }
     return Result<QList<qint64>>::success(std::move(ids));
 }
 
-// Arrays such as unplayableUserIds are optional; every present element must be
-// a numeric id (string or number), and null entries are ignored.
-Result<QList<qint64>> idList(const QJsonValue &value, const QString &path,
-                             const char *endpoint)
+std::optional<Error> readSyncSongField(const QJsonObject &obj, const char *key, const QString &path, const char *ep, QList<qint64> &outList, bool &outChanged)
 {
-    if (value.isUndefined() || value.isNull())
-        return Result<QList<qint64>>::success({});
-    if (!value.isArray())
-        return Result<QList<qint64>>::failure(endpointError(
-            ErrorKind::Parse, decodeEndpoint(endpoint),
-            path + QStringLiteral(": expected array"), path));
-
-    QList<qint64> ids;
-    const QJsonArray array = value.toArray();
-    ids.reserve(array.size());
-    for (qsizetype i = 0; i < array.size(); ++i) {
-        const auto id = songIdValue(array.at(i), indexedPath(path, i), endpoint);
-        if (!id)
-            return Result<QList<qint64>>::failure(id.error);
-        if (*id.value > 0)
-            ids.append(*id.value);
+    const QJsonValue v = obj.value(QLatin1String(key));
+    const QString field = fieldPath(path, key);
+    auto parsed = songIdList(v, field, ep, true, false);
+    if (!parsed) return parsed.error;
+    outList = std::move(*parsed.value);
+    if (!v.isUndefined() && !v.isNull()) {
+        outChanged = true;
+        if (v.isObject() && !v.toObject().value(QStringLiteral("changed")).isUndefined()) {
+            JsonReader r(v.toObject(), field);
+            outChanged = r.boolean("changed");
+            if (!r.ok()) return parseFailure<QList<qint64>>(QString::fromLatin1(ep), r).error;
+        }
     }
-    return Result<QList<qint64>>::success(std::move(ids));
+    return std::nullopt;
 }
 
-Result<ListenTogetherPlaylist> playlistFrom(const QJsonObject &object, const QString &path,
-                                            const char *endpoint)
+Result<ListenTogetherPlaylist> playlistFrom(const QJsonObject &obj, const QString &path, const char *ep)
 {
-    ListenTogetherPlaylist playlist;
-
-    const QString replacePath = fieldPath(path, "replace");
-    const QJsonValue replaceValue = object.value(QStringLiteral("replace"));
-    if (!replaceValue.isUndefined() && !replaceValue.isNull()) {
-        if (!replaceValue.isBool())
-            return Result<ListenTogetherPlaylist>::failure(endpointError(
-                ErrorKind::Parse, decodeEndpoint(endpoint),
-                replacePath + QStringLiteral(": expected boolean"), replacePath));
-        playlist.replaced = replaceValue.toBool();
-    } else {
-        // Older snapshots and the previous SDK tests used "replaced"; keep it
-        // readable while the web client uses "replace".
-        const QString oldPath = fieldPath(path, "replaced");
-        const QJsonValue oldValue = object.value(QStringLiteral("replaced"));
-        if (!oldValue.isUndefined() && !oldValue.isNull()) {
-            if (!oldValue.isBool())
-                return Result<ListenTogetherPlaylist>::failure(endpointError(
-                    ErrorKind::Parse, decodeEndpoint(endpoint),
-                    oldPath + QStringLiteral(": expected boolean"), oldPath));
-            playlist.replaced = oldValue.toBool();
-        }
-    }
-
-    const auto randomValue = object.value(QStringLiteral("randomList"));
-    const auto random = songIdList(randomValue, fieldPath(path, "randomList"), endpoint);
-    if (!random)
-        return Result<ListenTogetherPlaylist>::failure(random.error);
-    playlist.randomList = *random.value;
-    if (!randomValue.isUndefined() && !randomValue.isNull()) {
-        playlist.randomChanged = true;
-        if (randomValue.isObject()
-            && !randomValue.toObject().value(QStringLiteral("changed")).isUndefined()) {
-            const QJsonValue changed = randomValue.toObject().value(QStringLiteral("changed"));
-            if (!changed.isBool())
-                return Result<ListenTogetherPlaylist>::failure(endpointError(
-                    ErrorKind::Parse, decodeEndpoint(endpoint),
-                    fieldPath(fieldPath(path, "randomList"), "changed")
-                        + QStringLiteral(": expected boolean"),
-                    fieldPath(fieldPath(path, "randomList"), "changed")));
-            playlist.randomChanged = changed.toBool();
-        }
-    }
-
-    const auto displayValue = object.value(QStringLiteral("displayList"));
-    const auto display = songIdList(displayValue, fieldPath(path, "displayList"), endpoint);
-    if (!display)
-        return Result<ListenTogetherPlaylist>::failure(display.error);
-    playlist.displayList = *display.value;
-    if (!displayValue.isUndefined() && !displayValue.isNull()) {
-        playlist.displayChanged = true;
-        if (displayValue.isObject()
-            && !displayValue.toObject().value(QStringLiteral("changed")).isUndefined()) {
-            const QJsonValue changed = displayValue.toObject().value(QStringLiteral("changed"));
-            if (!changed.isBool())
-                return Result<ListenTogetherPlaylist>::failure(endpointError(
-                    ErrorKind::Parse, decodeEndpoint(endpoint),
-                    fieldPath(fieldPath(path, "displayList"), "changed")
-                        + QStringLiteral(": expected boolean"),
-                    fieldPath(fieldPath(path, "displayList"), "changed")));
-            playlist.displayChanged = changed.toBool();
-        }
-    }
-
-    // version 是每个成员各自改歌单的版本号；下一次上报要把别人的版本原样带回，
-    // 只带自己的版本时服务器会认为这次改动没有合并对方的队列。
-    const QString versionsPath = fieldPath(path, "version");
-    const QJsonValue versionsValue = object.value(QStringLiteral("version"));
+    JsonReader reader(obj, path);
+    const QJsonValue replaceVal = obj.value(QStringLiteral("replace")), versionsValue = obj.value(QStringLiteral("version"));
+    ListenTogetherPlaylist pl;
+    pl.replaced = (!replaceVal.isUndefined() && !replaceVal.isNull()) ? reader.boolean("replace") : reader.boolean("replaced");
+    pl.playMode = reader.string("playMode");
+    const QJsonArray versions = reader.array("version");
+    if (!reader.ok()) return parseFailure<ListenTogetherPlaylist>(QString::fromLatin1(ep), reader);
+    if (auto err = readSyncSongField(obj, "randomList", path, ep, pl.randomList, pl.randomChanged)) return Result<ListenTogetherPlaylist>::failure(*err);
+    if (auto err = readSyncSongField(obj, "displayList", path, ep, pl.displayList, pl.displayChanged)) return Result<ListenTogetherPlaylist>::failure(*err);
     if (!versionsValue.isUndefined() && !versionsValue.isNull()) {
-        if (!versionsValue.isArray())
-            return Result<ListenTogetherPlaylist>::failure(endpointError(
-                ErrorKind::Parse, decodeEndpoint(endpoint),
-                versionsPath + QStringLiteral(": expected array"), versionsPath));
-        const QJsonArray versions = versionsValue.toArray();
-        playlist.versions.reserve(versions.size());
-        for (qsizetype i = 0; i < versions.size(); ++i) {
-            const QString entryPath = indexedPath(versionsPath, i);
-            if (!versions.at(i).isObject())
-                return Result<ListenTogetherPlaylist>::failure(endpointError(
-                    ErrorKind::Parse, decodeEndpoint(endpoint),
-                    entryPath + QStringLiteral(": expected object"), entryPath));
-            const QJsonObject entry = versions.at(i).toObject();
-            const auto userId = songIdValue(entry.value(QStringLiteral("userId")),
-                                            fieldPath(entryPath, "userId"), endpoint);
-            if (!userId)
-                return Result<ListenTogetherPlaylist>::failure(userId.error);
-            const auto version = songIdValue(entry.value(QStringLiteral("version")),
-                                             fieldPath(entryPath, "version"), endpoint);
-            if (!version)
-                return Result<ListenTogetherPlaylist>::failure(version.error);
-            playlist.versions.append({*userId.value, *version.value});
-        }
+        auto parsedVersions = parseObjectArray<ListenTogetherVersion>(versions, fieldPath(path, "version"), QString::fromLatin1(ep),
+            [ep](const QJsonObject &entry, const QString &ePath) -> Result<ListenTogetherVersion> {
+                const auto uid = songIdValue(entry.value(QStringLiteral("userId")), fieldPath(ePath, "userId"), ep);
+                const auto ver = uid ? songIdValue(entry.value(QStringLiteral("version")), fieldPath(ePath, "version"), ep) : Result<qint64>::failure(uid.error);
+                return ver ? Result<ListenTogetherVersion>::success({*uid.value, *ver.value}) : Result<ListenTogetherVersion>::failure(ver.error);
+            });
+        if (!parsedVersions) return Result<ListenTogetherPlaylist>::failure(parsedVersions.error);
+        pl.versions = std::move(*parsedVersions.value);
     }
-
-    const QString playModePath = fieldPath(path, "playMode");
-    const QJsonValue playModeValue = object.value(QStringLiteral("playMode"));
-    if (!playModeValue.isUndefined() && !playModeValue.isNull()) {
-        if (!playModeValue.isString())
-            return Result<ListenTogetherPlaylist>::failure(endpointError(
-                ErrorKind::Parse, decodeEndpoint(endpoint),
-                playModePath + QStringLiteral(": expected string"), playModePath));
-        playlist.playMode = playModeValue.toString();
-    }
-
-    return Result<ListenTogetherPlaylist>::success(std::move(playlist));
+    return Result<ListenTogetherPlaylist>::success(std::move(pl));
 }
 
-Result<ListenTogetherResult> resultFrom(const QJsonObject &root, const char *endpoint)
+Result<ListenTogetherResult> resultFrom(const QJsonObject &root, const char *ep)
 {
-    const QString rootPath = QStringLiteral("listenTogether.result");
-    const auto data = dataObject(root, endpoint, rootPath);
-    if (!data)
-        return Result<ListenTogetherResult>::failure(data.error);
-
-    const QString dataPath = fieldPath(rootPath, "data");
-    const QJsonObject payload = *data.value;
+    const QString rootPath = QStringLiteral("listenTogether.result"), dataPath = fieldPath(rootPath, "data");
+    const auto data = dataObject(root, ep, rootPath);
+    if (!data) return Result<ListenTogetherResult>::failure(data.error);
+    const QJsonObject &payload = *data.value;
     JsonReader reader(payload, dataPath);
-    ListenTogetherResult result;
-
-    if (payload.contains(QStringLiteral("result"))) {
-        result.success = reader.boolean("result");
-        if (!reader.ok())
-            return parseFailure<ListenTogetherResult>(decodeEndpoint(endpoint), reader,
-                                                      fieldPath(dataPath, "result"));
-    } else if (payload.contains(QStringLiteral("success"))) {
-        result.success = reader.boolean("success");
-        if (!reader.ok())
-            return parseFailure<ListenTogetherResult>(decodeEndpoint(endpoint), reader,
-                                                      fieldPath(dataPath, "success"));
-    } else {
-        return Result<ListenTogetherResult>::failure(endpointError(
-            ErrorKind::Parse, decodeEndpoint(endpoint),
-            dataPath + QStringLiteral(": missing result/success"), dataPath));
-    }
-
-    result.message = reader.string("message");
-    if (!reader.ok())
-        return parseFailure<ListenTogetherResult>(decodeEndpoint(endpoint), reader,
-                                                  fieldPath(dataPath, "message"));
-    if (result.message.isEmpty()) {
-        // Some actions put the human-readable status on the envelope root.
-        const QJsonValue rootMessage = root.value(QStringLiteral("message"));
-        if (rootMessage.isString())
-            result.message = rootMessage.toString();
-    }
-    return Result<ListenTogetherResult>::success(std::move(result));
+    ListenTogetherResult res;
+    if (payload.contains(QStringLiteral("result"))) res.success = reader.boolean("result");
+    else if (payload.contains(QStringLiteral("success"))) res.success = reader.boolean("success");
+    else return parseErr<ListenTogetherResult>(ep, dataPath, ": missing result/success");
+    res.message = reader.string("message");
+    if (!reader.ok()) return parseFailure<ListenTogetherResult>(QString::fromLatin1(ep), reader);
+    if (res.message.isEmpty()) res.message = optionalString(root, "message");
+    return Result<ListenTogetherResult>::success(std::move(res));
 }
 
+QJsonArray positiveIdStrings(const QList<qint64> &ids)
+{
+    QJsonArray arr;
+    for (qint64 id : ids) if (id > 0) arr.append(QString::number(id));
+    return arr;
+}
 } // namespace
 
-Result<ListenTogetherRoom> parseRoomCreate(const QJsonObject &root)
-{
-    return roomResponse(root, CreateRoomPath, QStringLiteral("listenTogether.create"));
-}
+Result<ListenTogetherRoom> parseRoomCreate(const QJsonObject &root) { return roomResponse(root, CreateRoomPath, QStringLiteral("listenTogether.create")); }
 
 Result<ListenTogetherStatus> parseRoomStatus(const QJsonObject &root)
 {
-    const QString rootPath = QStringLiteral("listenTogether.status");
+    const QString rootPath = QStringLiteral("listenTogether.status"), dataPath = fieldPath(rootPath, "data");
     const auto data = dataObject(root, StatusPath, rootPath);
-    if (!data)
-        return Result<ListenTogetherStatus>::failure(data.error);
-
-    const QString dataPath = fieldPath(rootPath, "data");
-    const QJsonObject payload = *data.value;
-    JsonReader reader(payload, dataPath);
-    ListenTogetherStatus status;
-    QString badPath;
-
-    status.inRoom = reader.boolean("inRoom");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(dataPath, "inRoom");
-    status.status = reader.string("status");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(dataPath, "status");
-    const QJsonObject roomInfo = reader.object("roomInfo");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(dataPath, "roomInfo");
-    if (!reader.ok())
-        return parseFailure<ListenTogetherStatus>(decodeEndpoint(StatusPath), reader, badPath);
-
-    // roomInfo is absent/null when the account is not in a room; an empty
-    // object carries no room id and likewise leaves `room` invalid.
+    if (!data) return Result<ListenTogetherStatus>::failure(data.error);
+    JsonReader r(*data.value, dataPath);
+    ListenTogetherStatus status{r.boolean("inRoom"), {}, r.string("status")};
+    const QJsonObject roomInfo = r.object("roomInfo");
+    if (!r.ok()) return parseFailure<ListenTogetherStatus>(QString::fromLatin1(StatusPath), r);
     if (!roomInfo.isEmpty()) {
         const auto room = roomFrom(roomInfo, fieldPath(dataPath, "roomInfo"), StatusPath);
-        if (!room)
-            return Result<ListenTogetherStatus>::failure(room.error);
+        if (!room) return Result<ListenTogetherStatus>::failure(room.error);
         status.room = *room.value;
     }
     return Result<ListenTogetherStatus>::success(std::move(status));
@@ -486,640 +226,205 @@ Result<ListenTogetherCheck> parseRoomCheck(const QJsonObject &root)
 {
     const QString rootPath = QStringLiteral("listenTogether.check");
     const auto data = dataObject(root, CheckRoomPath, rootPath);
-    if (!data)
-        return Result<ListenTogetherCheck>::failure(data.error);
-
-    const QString dataPath = fieldPath(rootPath, "data");
-    JsonReader reader(*data.value, dataPath);
-    ListenTogetherCheck check;
-    QString badPath;
-
-    check.joinable = reader.boolean("joinable");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(dataPath, "joinable");
-    check.type = reader.string("type");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(dataPath, "type");
-    check.status = reader.string("status");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(dataPath, "status");
-    check.copywriting = reader.string("copywriting");
-    if (!reader.ok() && badPath.isEmpty())
-        badPath = fieldPath(dataPath, "copywriting");
-    if (!reader.ok())
-        return parseFailure<ListenTogetherCheck>(decodeEndpoint(CheckRoomPath), reader, badPath);
-    return Result<ListenTogetherCheck>::success(std::move(check));
+    if (!data) return Result<ListenTogetherCheck>::failure(data.error);
+    JsonReader r(*data.value, fieldPath(rootPath, "data"));
+    ListenTogetherCheck check{r.boolean("joinable"), r.string("type"), r.string("status"), r.string("copywriting")};
+    return r.ok() ? Result<ListenTogetherCheck>::success(std::move(check)) : parseFailure<ListenTogetherCheck>(QString::fromLatin1(CheckRoomPath), r);
 }
 
 ListenTogetherCommandKind commandKind(const QString &commandType)
 {
     using Kind = ListenTogetherCommandKind;
-    static const std::pair<const char *, Kind> kinds[] = {
-        {"GOTO", Kind::Goto},
-        {"NEXT", Kind::Next},
-        {"PREVIOUS", Kind::Previous},
-        {"PREV", Kind::Previous},
-        {"SEEK", Kind::Seek},
-        {"PROGRESS", Kind::Progress},
-        {"PLAY", Kind::Play},
-        {"PAUSE", Kind::Pause},
-    };
-    for (const auto &[name, kind] : kinds) {
-        if (commandType.compare(QLatin1String(name), Qt::CaseInsensitive) == 0)
-            return kind;
-    }
+    for (const auto &[name, kind] : {std::pair{"GOTO", Kind::Goto}, {"NEXT", Kind::Next}, {"PREVIOUS", Kind::Previous},
+                                     {"PREV", Kind::Previous}, {"SEEK", Kind::Seek}, {"PROGRESS", Kind::Progress},
+                                     {"PLAY", Kind::Play}, {"PAUSE", Kind::Pause}})
+        if (commandType.compare(QLatin1String(name), Qt::CaseInsensitive) == 0) return kind;
     return Kind::Unknown;
 }
 
 Result<ListenTogetherSync> parseSyncPlaylist(const QJsonObject &root)
 {
-    const QString rootPath = QStringLiteral("listenTogether.sync");
+    const QString rootPath = QStringLiteral("listenTogether.sync"), dataPath = fieldPath(rootPath, "data");
     const auto data = dataObject(root, SyncPlaylistPath, rootPath);
-    if (!data)
-        return Result<ListenTogetherSync>::failure(data.error);
-
-    const QString dataPath = fieldPath(rootPath, "data");
-    const QJsonObject payload = *data.value;
+    if (!data) return Result<ListenTogetherSync>::failure(data.error);
+    const QJsonObject &payload = *data.value;
     ListenTogetherSync sync;
-
-    const QString commandPath = fieldPath(dataPath, "playCommand");
-    const QJsonValue commandValue = payload.value(QStringLiteral("playCommand"));
-    if (!commandValue.isUndefined() && !commandValue.isNull()) {
-        if (!commandValue.isObject())
-            return itemTypeFailure<ListenTogetherSync>(decodeEndpoint(SyncPlaylistPath),
-                                                      commandPath);
-        const auto command = commandFrom(commandValue.toObject(), commandPath, SyncPlaylistPath);
-        if (!command)
-            return Result<ListenTogetherSync>::failure(command.error);
-        sync.command = *command.value;
-    }
-
-    const QString playlistPath = fieldPath(dataPath, "playlist");
-    const QJsonValue playlistValue = payload.value(QStringLiteral("playlist"));
-    if (!playlistValue.isUndefined() && !playlistValue.isNull()) {
-        if (!playlistValue.isObject())
-            return itemTypeFailure<ListenTogetherSync>(decodeEndpoint(SyncPlaylistPath),
-                                                      playlistPath);
-        const auto playlist = playlistFrom(playlistValue.toObject(), playlistPath,
-                                           SyncPlaylistPath);
-        if (!playlist)
-            return Result<ListenTogetherSync>::failure(playlist.error);
-        sync.playlist = *playlist.value;
-    }
-
+    auto parseChild = [&](const char *key, auto fn, auto &dst) -> std::optional<Error> {
+        const QJsonValue v = payload.value(QLatin1String(key));
+        if (v.isUndefined() || v.isNull()) return std::nullopt;
+        const QString p = fieldPath(dataPath, key);
+        if (!v.isObject()) return itemTypeFailure<ListenTogetherSync>(QString::fromLatin1(SyncPlaylistPath), p).error;
+        const auto parsed = fn(v.toObject(), p, SyncPlaylistPath);
+        if (!parsed) return parsed.error;
+        dst = *parsed.value;
+        return std::nullopt;
+    };
+    if (auto err = parseChild("playCommand", commandFrom, sync.command)) return Result<ListenTogetherSync>::failure(*err);
+    if (auto err = parseChild("playlist", playlistFrom, sync.playlist)) return Result<ListenTogetherSync>::failure(*err);
     return Result<ListenTogetherSync>::success(std::move(sync));
 }
 
-Result<ListenTogetherResult> parseListenResult(const QJsonObject &root)
-{
-    return resultFrom(root, ResultPath);
-}
+Result<ListenTogetherResult> parseListenResult(const QJsonObject &root) { return resultFrom(root, ResultPath); }
 
 Result<QList<ListenTogetherPrivilege>> parsePrivileges(const QJsonObject &root)
 {
-    const QString rootPath = QStringLiteral("listenTogether.privileges");
+    const QString rootPath = QStringLiteral("listenTogether.privileges"), dataPath = fieldPath(rootPath, "data");
     const auto data = dataObject(root, PrivilegePath, rootPath);
-    if (!data)
-        return Result<QList<ListenTogetherPrivilege>>::failure(data.error);
-
-    const QString dataPath = fieldPath(rootPath, "data");
-    const QJsonValue rowsValue = data.value->value(QStringLiteral("result"));
-    if (rowsValue.isUndefined() || rowsValue.isNull())
-        return Result<QList<ListenTogetherPrivilege>>::success({});
-    if (!rowsValue.isArray())
-        return itemTypeFailure<QList<ListenTogetherPrivilege>>(
-            decodeEndpoint(PrivilegePath), fieldPath(dataPath, "result"));
-
-    const QString rowsPath = fieldPath(dataPath, "result");
-    const QJsonArray rows = rowsValue.toArray();
-    QList<ListenTogetherPrivilege> privileges;
-    privileges.reserve(rows.size());
-    for (qsizetype i = 0; i < rows.size(); ++i) {
-        const QString entryPath = indexedPath(rowsPath, i);
-        if (!rows.at(i).isObject())
-            return itemTypeFailure<QList<ListenTogetherPrivilege>>(
-                decodeEndpoint(PrivilegePath), entryPath);
-        const QJsonObject object = rows.at(i).toObject();
-        ListenTogetherPrivilege privilege;
-
-        const auto songId = songIdValue(object.value(QStringLiteral("songId")),
-                                        fieldPath(entryPath, "songId"), PrivilegePath);
-        if (!songId)
-            return Result<QList<ListenTogetherPrivilege>>::failure(songId.error);
-        privilege.songId = *songId.value;
-
-        const QJsonValue playable = object.value(QStringLiteral("playable"));
-        if (!playable.isBool())
-            return Result<QList<ListenTogetherPrivilege>>::failure(endpointError(
-                ErrorKind::Parse, decodeEndpoint(PrivilegePath),
-                fieldPath(entryPath, "playable") + QStringLiteral(": expected boolean"),
-                fieldPath(entryPath, "playable")));
-        privilege.playable = playable.toBool();
-
-        const QJsonValue unplayableType = object.value(QStringLiteral("unplayableType"));
-        if (!unplayableType.isUndefined() && !unplayableType.isNull()) {
-            if (!unplayableType.isString())
-                return Result<QList<ListenTogetherPrivilege>>::failure(endpointError(
-                    ErrorKind::Parse, decodeEndpoint(PrivilegePath),
-                    fieldPath(entryPath, "unplayableType") + QStringLiteral(": expected string"),
-                    fieldPath(entryPath, "unplayableType")));
-            privilege.unplayableType = unplayableType.toString();
-        }
-
-        const auto userIds = idList(object.value(QStringLiteral("unplayableUserIds")),
-                                    fieldPath(entryPath, "unplayableUserIds"), PrivilegePath);
-        if (!userIds)
-            return Result<QList<ListenTogetherPrivilege>>::failure(userIds.error);
-        privilege.unplayableUserIds = *userIds.value;
-
-        const auto outerIds = idList(object.value(QStringLiteral("unplayableOuterIds")),
-                                     fieldPath(entryPath, "unplayableOuterIds"), PrivilegePath);
-        if (!outerIds)
-            return Result<QList<ListenTogetherPrivilege>>::failure(outerIds.error);
-        privilege.unplayableOuterIds = *outerIds.value;
-
-        privileges.append(std::move(privilege));
-    }
-    return Result<QList<ListenTogetherPrivilege>>::success(std::move(privileges));
+    if (!data) return Result<QList<ListenTogetherPrivilege>>::failure(data.error);
+    JsonReader dataReader(*data.value, dataPath);
+    const QJsonArray rows = dataReader.array("result");
+    if (!dataReader.ok()) return parseFailure<QList<ListenTogetherPrivilege>>(QString::fromLatin1(PrivilegePath), dataReader);
+    return parseObjectArray<ListenTogetherPrivilege>(rows, fieldPath(dataPath, "result"), QString::fromLatin1(PrivilegePath),
+        [](const QJsonObject &obj, const QString &entryPath) -> Result<ListenTogetherPrivilege> {
+            const auto songId = songIdValue(obj.value(QStringLiteral("songId")), fieldPath(entryPath, "songId"), PrivilegePath);
+            if (!songId) return Result<ListenTogetherPrivilege>::failure(songId.error);
+            const QJsonValue playable = obj.value(QStringLiteral("playable"));
+            if (!playable.isBool()) return parseErr<ListenTogetherPrivilege>(PrivilegePath, fieldPath(entryPath, "playable"), ": expected boolean");
+            JsonReader r(obj, entryPath);
+            ListenTogetherPrivilege p{*songId.value, playable.toBool(), r.string("unplayableType"), {}, {}};
+            if (!r.ok()) return parseFailure<ListenTogetherPrivilege>(QString::fromLatin1(PrivilegePath), r);
+            const auto userIds = songIdList(obj.value(QStringLiteral("unplayableUserIds")), fieldPath(entryPath, "unplayableUserIds"), PrivilegePath, false, true);
+            if (!userIds) return Result<ListenTogetherPrivilege>::failure(userIds.error);
+            const auto outerIds = songIdList(obj.value(QStringLiteral("unplayableOuterIds")), fieldPath(entryPath, "unplayableOuterIds"), PrivilegePath, false, true);
+            if (!outerIds) return Result<ListenTogetherPrivilege>::failure(outerIds.error);
+            p.unplayableUserIds = *userIds.value; p.unplayableOuterIds = *outerIds.value;
+            return Result<ListenTogetherPrivilege>::success(std::move(p));
+        });
 }
 
 Result<ListenTogetherStatistics> parseRelationStatistics(const QJsonObject &root)
 {
     const QString rootPath = QStringLiteral("listenTogether.statistics");
     const auto data = dataObject(root, StatisticsPath, rootPath);
-    if (!data)
-        return Result<ListenTogetherStatistics>::failure(data.error);
-
-    const QString dataPath = fieldPath(rootPath, "data");
-    const QJsonObject payload = *data.value;
-    ListenTogetherStatistics statistics;
-
-    const auto readCounter = [&](const char *key, qint64 &out) -> std::optional<Error> {
-        const QJsonValue value = payload.value(QLatin1String(key));
-        if (value.isUndefined() || value.isNull())
-            return std::nullopt;
-        if (!value.isDouble())
-            return endpointError(ErrorKind::Parse, decodeEndpoint(StatisticsPath),
-                                 fieldPath(dataPath, key) + QStringLiteral(": expected number"),
-                                 fieldPath(dataPath, key));
-        out = static_cast<qint64>(value.toDouble());
-        return std::nullopt;
-    };
-
-    if (const auto error = readCounter("listenCount", statistics.listenCount))
-        return Result<ListenTogetherStatistics>::failure(*error);
-    if (const auto error = readCounter("totalConnectionTime", statistics.totalConnectionTime))
-        return Result<ListenTogetherStatistics>::failure(*error);
-    return Result<ListenTogetherStatistics>::success(std::move(statistics));
+    if (!data) return Result<ListenTogetherStatistics>::failure(data.error);
+    JsonReader r(*data.value, fieldPath(rootPath, "data"));
+    ListenTogetherStatistics stats{r.integer("listenCount"), r.integer("totalConnectionTime")};
+    return r.ok() ? Result<ListenTogetherStatistics>::success(std::move(stats)) : parseFailure<ListenTogetherStatistics>(QString::fromLatin1(StatisticsPath), r);
 }
 
 Result<ListenTogetherResult> parseActionResult(const QJsonObject &root)
 {
-    ListenTogetherResult result;
-    result.success = true;
-
-    QString message;
-    const QJsonValue dataValue = root.value(QStringLiteral("data"));
-    if (dataValue.isObject()) {
-        const QJsonValue inner = dataValue.toObject().value(QStringLiteral("message"));
-        if (!inner.isUndefined() && !inner.isNull()) {
-            if (!inner.isString())
-                return Result<ListenTogetherResult>::failure(endpointError(
-                    ErrorKind::Parse, decodeEndpoint(ResultPath),
-                    QStringLiteral("listenTogether.action.data.message: expected string"),
-                    QStringLiteral("listenTogether.action.data.message")));
-            message = inner.toString();
-        }
-    } else if (!dataValue.isUndefined() && !dataValue.isNull()) {
-        return Result<ListenTogetherResult>::failure(endpointError(
-            ErrorKind::Parse, decodeEndpoint(ResultPath),
-            QStringLiteral("listenTogether.action.data: expected object"),
-            QStringLiteral("listenTogether.action.data")));
+    JsonReader rr(root, QStringLiteral("listenTogether.action"));
+    const QJsonObject data = rr.object("data");
+    if (!rr.ok()) return parseFailure<ListenTogetherResult>(QString::fromLatin1(ResultPath), rr);
+    JsonReader dr(data, QStringLiteral("listenTogether.action.data"));
+    ListenTogetherResult res{true, dr.string("message")};
+    if (!dr.ok()) return parseFailure<ListenTogetherResult>(QString::fromLatin1(ResultPath), dr);
+    if (res.message.isEmpty()) {
+        res.message = rr.string("message");
+        if (!rr.ok()) return parseFailure<ListenTogetherResult>(QString::fromLatin1(ResultPath), rr);
     }
-
-    if (message.isEmpty()) {
-        const QJsonValue rootMessage = root.value(QStringLiteral("message"));
-        if (rootMessage.isString())
-            message = rootMessage.toString();
-        else if (!rootMessage.isUndefined() && !rootMessage.isNull())
-            return Result<ListenTogetherResult>::failure(endpointError(
-                ErrorKind::Parse, decodeEndpoint(ResultPath),
-                QStringLiteral("listenTogether.action.message: expected string"),
-                QStringLiteral("listenTogether.action.message")));
-    }
-    result.message = std::move(message);
-    return Result<ListenTogetherResult>::success(std::move(result));
+    return Result<ListenTogetherResult>::success(std::move(res));
 }
 
-void createRoom(NcmClient &client, QObject *context, RoomCallback callback)
+void postRoomAction(NcmClient &client, QObject *context, const char *ep, const QString &roomId, QUrlQuery form, ResultCallback cb, bool useAction = false)
 {
-    if (!callback)
-        return;
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("refer"), QStringLiteral("songplay_more"));
-    // Mobile guests can reject rooms created with the default Linux app version.
-    postFormJson(client, context, decodeEndpoint(CreateRoomPath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherRoom>::failure(root.error));
-            return;
-        }
-        callback(roomResponse(*root.value, CreateRoomPath,
-                              QStringLiteral("listenTogether.create")));
-    }, true, ncm::client::windowsDesktopCookieContext());
+    if (!cb || !requireArg<ListenTogetherResult>(!roomId.isEmpty(), ep, "roomId must not be empty", cb)) return;
+    if (!form.hasQueryItem(QStringLiteral("roomId"))) form.addQueryItem(QStringLiteral("roomId"), roomId);
+    fetchPostForm<ListenTogetherResult>(client, context, QString::fromLatin1(ep), std::move(form), true,
+        [ep, useAction](const QJsonObject &root) { return useAction ? parseActionResult(root) : resultFrom(root, ep); }, std::move(cb));
 }
 
-void acceptRoom(NcmClient &client, QString roomId, qint64 inviterId, QObject *context,
-                RoomCallback callback)
+void createRoom(NcmClient &client, QObject *context, RoomCallback cb)
 {
-    if (!callback)
-        return;
-    if (roomId.isEmpty()) {
-        callback(invalidRequest<ListenTogetherRoom>(AcceptRoomPath,
-                                                    QStringLiteral("roomId must not be empty")));
-        return;
-    }
-    if (inviterId <= 0) {
-        callback(invalidRequest<ListenTogetherRoom>(AcceptRoomPath,
-                                                    QStringLiteral("inviterId must be positive")));
-        return;
-    }
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("refer"), QStringLiteral("inbox_invite"));
-    form.addQueryItem(QStringLiteral("roomId"), roomId);
-    form.addQueryItem(QStringLiteral("inviterId"), QString::number(inviterId));
-    postFormJson(client, context, decodeEndpoint(AcceptRoomPath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherRoom>::failure(root.error));
-            return;
-        }
-        callback(roomResponse(*root.value, AcceptRoomPath,
-                              QStringLiteral("listenTogether.accept")));
-    }, true, ncm::client::windowsDesktopCookieContext());
+    fetchPostForm<ListenTogetherRoom>(client, context, QString::fromLatin1(CreateRoomPath), buildForm({{"refer", QStringLiteral("songplay_more")}}),
+        true, [](const QJsonObject &root) { return roomResponse(root, CreateRoomPath, QStringLiteral("listenTogether.create")); },
+        std::move(cb), ncm::client::windowsDesktopCookieContext());
 }
 
-void endRoom(NcmClient &client, QString roomId, QObject *context, ResultCallback callback)
+void acceptRoom(NcmClient &client, QString roomId, qint64 inviterId, QObject *context, RoomCallback cb)
 {
-    if (!callback)
-        return;
-    if (roomId.isEmpty()) {
-        callback(invalidRequest<ListenTogetherResult>(EndRoomPath,
-                                                      QStringLiteral("roomId must not be empty")));
-        return;
-    }
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("roomId"), roomId);
-    postFormJson(client, context, decodeEndpoint(EndRoomPath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherResult>::failure(root.error));
-            return;
-        }
-        callback(resultFrom(*root.value, EndRoomPath));
-    }, true);
+    if (!cb || !requireArg<ListenTogetherRoom>(!roomId.isEmpty(), AcceptRoomPath, "roomId must not be empty", cb)
+        || !requireArg<ListenTogetherRoom>(inviterId > 0, AcceptRoomPath, "inviterId must be positive", cb)) return;
+    fetchPostForm<ListenTogetherRoom>(client, context, QString::fromLatin1(AcceptRoomPath),
+        buildForm({{"refer", QStringLiteral("inbox_invite")}, {"roomId", roomId}, {"inviterId", QString::number(inviterId)}}),
+        true, [](const QJsonObject &root) { return roomResponse(root, AcceptRoomPath, QStringLiteral("listenTogether.accept")); },
+        std::move(cb), ncm::client::windowsDesktopCookieContext());
 }
 
-void fetchStatus(NcmClient &client, QObject *context, StatusCallback callback)
+void endRoom(NcmClient &client, QString roomId, QObject *context, ResultCallback cb) { postRoomAction(client, context, EndRoomPath, roomId, {}, std::move(cb)); }
+
+void fetchStatus(NcmClient &client, QObject *context, StatusCallback cb)
 {
-    if (!callback)
-        return;
-    postFormJson(client, context, decodeEndpoint(StatusPath), {},
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherStatus>::failure(root.error));
-            return;
-        }
-        callback(parseRoomStatus(*root.value));
-    }, true);
+    fetchPostForm<ListenTogetherStatus>(client, context, QString::fromLatin1(StatusPath), {}, true, parseRoomStatus, std::move(cb));
 }
 
-void checkRoom(NcmClient &client, QString roomId, QObject *context, CheckCallback callback)
+void checkRoom(NcmClient &client, QString roomId, QObject *context, CheckCallback cb)
 {
-    if (!callback)
-        return;
-    if (roomId.isEmpty()) {
-        callback(invalidRequest<ListenTogetherCheck>(CheckRoomPath,
-                                                     QStringLiteral("roomId must not be empty")));
-        return;
-    }
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("roomId"), roomId);
-    // The default Linux version can be rejected even when the room is available.
-    postFormJson(client, context, decodeEndpoint(CheckRoomPath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherCheck>::failure(root.error));
-            return;
-        }
-        callback(parseRoomCheck(*root.value));
-    }, true, ncm::client::windowsDesktopCookieContext());
+    if (!cb || !requireArg<ListenTogetherCheck>(!roomId.isEmpty(), CheckRoomPath, "roomId must not be empty", cb)) return;
+    fetchPostForm<ListenTogetherCheck>(client, context, QString::fromLatin1(CheckRoomPath), buildForm({{"roomId", roomId}}),
+        true, parseRoomCheck, std::move(cb), ncm::client::windowsDesktopCookieContext());
 }
 
-void fetchSyncPlaylist(NcmClient &client, QString roomId, QJsonObject playlistParam,
-                       QObject *context, SyncCallback callback)
+void fetchSyncPlaylist(NcmClient &client, QString roomId, QJsonObject playlistParam, QObject *context, SyncCallback cb)
 {
-    if (!callback)
-        return;
-    if (roomId.isEmpty()) {
-        callback(invalidRequest<ListenTogetherSync>(SyncPlaylistPath,
-                                                    QStringLiteral("roomId must not be empty")));
-        return;
-    }
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("roomId"), roomId);
-    if (!playlistParam.isEmpty()) {
-        form.addQueryItem(QStringLiteral("playlistParam"),
-                          QString::fromUtf8(QJsonDocument(playlistParam).toJson(QJsonDocument::Compact)));
-    }
-    postFormJson(client, context, decodeEndpoint(SyncPlaylistPath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherSync>::failure(root.error));
-            return;
-        }
-        callback(parseSyncPlaylist(*root.value));
-    }, true);
+    if (!cb || !requireArg<ListenTogetherSync>(!roomId.isEmpty(), SyncPlaylistPath, "roomId must not be empty", cb)) return;
+    fetchPostForm<ListenTogetherSync>(client, context, QString::fromLatin1(SyncPlaylistPath),
+        buildForm({{"roomId", roomId}, {"playlistParam", playlistParam.isEmpty() ? QString() : compactJson(playlistParam)}}), true, parseSyncPlaylist, std::move(cb));
 }
 
-void reportHeartbeat(NcmClient &client, QString roomId, qint64 songId, QString playStatus,
-                     qint64 progressMs, QJsonArray playlistVersion, QObject *context,
-                     ResultCallback callback)
+void reportHeartbeat(NcmClient &client, QString roomId, qint64 songId, QString playStatus, qint64 progressMs, QJsonArray playlistVersion, QObject *context, ResultCallback cb)
 {
-    if (!callback)
-        return;
-    if (roomId.isEmpty()) {
-        callback(invalidRequest<ListenTogetherResult>(HeartbeatPath,
-                                                      QStringLiteral("roomId must not be empty")));
-        return;
-    }
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("roomId"), roomId);
-    form.addQueryItem(QStringLiteral("songId"), QString::number(songId));
-    form.addQueryItem(QStringLiteral("playStatus"), playStatus);
-    form.addQueryItem(QStringLiteral("progress"), QString::number(progressMs));
-    if (!playlistVersion.isEmpty()) {
-        form.addQueryItem(QStringLiteral("playlistVersion"),
-                          QString::fromUtf8(QJsonDocument(playlistVersion).toJson(QJsonDocument::Compact)));
-    }
-    postFormJson(client, context, decodeEndpoint(HeartbeatPath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherResult>::failure(root.error));
-            return;
-        }
-        callback(resultFrom(*root.value, HeartbeatPath));
-    }, true);
+    postRoomAction(client, context, HeartbeatPath, roomId,
+        buildForm({{"songId", QString::number(songId)}, {"playStatus", playStatus}, {"progress", QString::number(progressMs)},
+                   {"playlistVersion", playlistVersion.isEmpty() ? QString() : compactJson(playlistVersion)}}), std::move(cb));
 }
 
-void reportPlayCommand(NcmClient &client, QString roomId, QJsonObject commandInfo,
-                       QObject *context, ResultCallback callback)
+void reportPlayCommand(NcmClient &client, QString roomId, QJsonObject commandInfo, QObject *context, ResultCallback cb)
 {
-    if (!callback)
-        return;
-    if (roomId.isEmpty()) {
-        callback(invalidRequest<ListenTogetherResult>(PlayCommandPath,
-                                                      QStringLiteral("roomId must not be empty")));
-        return;
-    }
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("roomId"), roomId);
-    form.addQueryItem(QStringLiteral("commandInfo"),
-                      QString::fromUtf8(QJsonDocument(commandInfo).toJson(QJsonDocument::Compact)));
-    postFormJson(client, context, decodeEndpoint(PlayCommandPath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherResult>::failure(root.error));
-            return;
-        }
-        callback(resultFrom(*root.value, PlayCommandPath));
-    }, true);
+    postRoomAction(client, context, PlayCommandPath, roomId, buildForm({{"commandInfo", compactJson(commandInfo)}}), std::move(cb));
 }
 
-void reportPlaylist(NcmClient &client, QString roomId, QJsonObject playlistParam,
-                    qint64 clientSeq, QObject *context, ResultCallback callback)
+void reportPlaylist(NcmClient &client, QString roomId, QJsonObject playlistParam, qint64 clientSeq, QObject *context, ResultCallback cb)
 {
-    if (!callback)
-        return;
-    if (roomId.isEmpty()) {
-        callback(invalidRequest<ListenTogetherResult>(SyncListCommandPath,
-                                                      QStringLiteral("roomId must not be empty")));
-        return;
-    }
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("roomId"), roomId);
-    form.addQueryItem(QStringLiteral("playlistParam"),
-                      QString::fromUtf8(QJsonDocument(playlistParam).toJson(QJsonDocument::Compact)));
-    form.addQueryItem(QStringLiteral("clientSeq"), QString::number(clientSeq));
-    postFormJson(client, context, decodeEndpoint(SyncListCommandPath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherResult>::failure(root.error));
-            return;
-        }
-        callback(resultFrom(*root.value, SyncListCommandPath));
-    }, true);
+    postRoomAction(client, context, SyncListCommandPath, roomId,
+        buildForm({{"playlistParam", compactJson(playlistParam)}, {"clientSeq", QString::number(clientSeq)}}), std::move(cb));
 }
 
-void inviteUsers(NcmClient &client, QString roomId, QList<qint64> userIds,
-                 QObject *context, ResultCallback callback)
+void inviteUsers(NcmClient &client, QString roomId, QList<qint64> userIds, QObject *context, ResultCallback cb)
 {
-    if (!callback)
-        return;
-    if (roomId.isEmpty()) {
-        callback(invalidRequest<ListenTogetherResult>(
-            "api/listen/together/multi/invite", QStringLiteral("roomId must not be empty")));
-        return;
-    }
-
+    if (!cb || !requireArg<ListenTogetherResult>(!roomId.isEmpty(), InvitePath, "roomId must not be empty", cb)) return;
     QStringList ids;
-    ids.reserve(userIds.size());
-    for (qint64 userId : std::as_const(userIds)) {
-        if (userId > 0)
-            ids.append(QString::number(userId));
-    }
-    if (ids.isEmpty()) {
-        callback(invalidRequest<ListenTogetherResult>(
-            "api/listen/together/multi/invite",
-            QStringLiteral("at least one invited user is required")));
-        return;
-    }
-
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("roomId"), roomId);
-    form.addQueryItem(QStringLiteral("groupIds"), QStringLiteral("[]"));
-    form.addQueryItem(QStringLiteral("inviteUids"),
-                      QStringLiteral("[") + ids.join(u',') + QStringLiteral("]"));
-    const QString csrf = client.cookieJar().value(QStringLiteral("__csrf"));
-    if (!csrf.isEmpty())
-        form.addQueryItem(QStringLiteral("csrf_token"), csrf);
-    postFormJson(client, context, QStringLiteral("api/listen/together/multi/invite"),
-                 std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherResult>::failure(root.error));
-            return;
-        }
-        ListenTogetherResult result;
-        result.success = true;
-        // The invite endpoint reports failures through code/message; non-200
-        // codes are already classified by postFormJson.
-        result.message = root.value->value(QStringLiteral("message")).toString();
-        callback(Result<ListenTogetherResult>::success(std::move(result)));
-    }, true);
+    for (qint64 uid : userIds) if (uid > 0) ids.append(QString::number(uid));
+    if (!requireArg<ListenTogetherResult>(!ids.isEmpty(), InvitePath, "at least one invited user is required", cb)) return;
+    fetchPostForm<ListenTogetherResult>(client, context, QString::fromLatin1(InvitePath),
+        buildForm({{"roomId", roomId}, {"groupIds", QStringLiteral("[]")}, {"inviteUids", QStringLiteral("[") + ids.join(u',') + QStringLiteral("]")}},
+                  client.cookieJar().value(QStringLiteral("__csrf"))),
+        true, [](const QJsonObject &root) { return Result<ListenTogetherResult>::success({true, root.value(QStringLiteral("message")).toString()}); }, std::move(cb));
 }
 
-void sendInviteMessage(NcmClient &client, QString roomId, qint64 acceptorId,
-                       QObject *context, ResultCallback callback)
+void sendInviteMessage(NcmClient &client, QString roomId, qint64 acceptorId, QObject *context, ResultCallback cb)
 {
-    if (!callback)
-        return;
-    if (roomId.isEmpty()) {
-        callback(invalidRequest<ListenTogetherResult>(
-            InviteMessagePath, QStringLiteral("roomId must not be empty")));
-        return;
-    }
-    if (acceptorId <= 0) {
-        callback(invalidRequest<ListenTogetherResult>(
-            InviteMessagePath, QStringLiteral("acceptorId must be positive")));
-        return;
-    }
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("roomId"), roomId);
-    form.addQueryItem(QStringLiteral("acceptorId"), QString::number(acceptorId));
-    const QString csrf = client.cookieJar().value(QStringLiteral("__csrf"));
-    if (!csrf.isEmpty())
-        form.addQueryItem(QStringLiteral("csrf_token"), csrf);
-    postFormJson(client, context, decodeEndpoint(InviteMessagePath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherResult>::failure(root.error));
-            return;
-        }
-        callback(parseActionResult(*root.value));
-    }, true);
+    if (!cb || !requireArg<ListenTogetherResult>(acceptorId > 0, InviteMessagePath, "acceptorId must be positive", cb)) return;
+    postRoomAction(client, context, InviteMessagePath, roomId,
+        buildForm({{"roomId", roomId}, {"acceptorId", QString::number(acceptorId)}}, client.cookieJar().value(QStringLiteral("__csrf"))), std::move(cb), true);
 }
 
-void fetchPrivileges(NcmClient &client, qint64 otherUserId, QList<qint64> trackIds,
-                     QObject *context, PrivilegeCallback callback)
+void fetchPrivileges(NcmClient &client, qint64 otherUserId, QList<qint64> trackIds, QObject *context, PrivilegeCallback cb)
 {
-    if (!callback)
-        return;
-    if (otherUserId <= 0) {
-        callback(invalidRequest<QList<ListenTogetherPrivilege>>(
-            PrivilegePath, QStringLiteral("otherUserId must be positive")));
-        return;
-    }
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("otherUserId"), QString::number(otherUserId));
-    if (!trackIds.isEmpty()) {
-        QJsonArray ids;
-        for (qint64 id : std::as_const(trackIds)) {
-            if (id > 0)
-                ids.append(QString::number(id));
-        }
-        if (!ids.isEmpty())
-            form.addQueryItem(QStringLiteral("trackIds"),
-                              QString::fromUtf8(QJsonDocument(ids).toJson(QJsonDocument::Compact)));
-    }
-    postFormJson(client, context, decodeEndpoint(PrivilegePath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<QList<ListenTogetherPrivilege>>::failure(root.error));
-            return;
-        }
-        callback(parsePrivileges(*root.value));
-    }, true);
+    if (!cb || !requireArg<QList<ListenTogetherPrivilege>>(otherUserId > 0, PrivilegePath, "otherUserId must be positive", cb)) return;
+    const QJsonArray ids = positiveIdStrings(trackIds);
+    fetchPostForm<QList<ListenTogetherPrivilege>>(client, context, QString::fromLatin1(PrivilegePath),
+        buildForm({{"otherUserId", QString::number(otherUserId)}, {"trackIds", ids.isEmpty() ? QString() : compactJson(ids)}}),
+        true, parsePrivileges, std::move(cb));
 }
 
-void fetchRelationStatistics(NcmClient &client, QString roomId, QList<qint64> userIds,
-                             QObject *context, StatisticsCallback callback)
+void fetchRelationStatistics(NcmClient &client, QString roomId, QList<qint64> userIds, QObject *context, StatisticsCallback cb)
 {
-    if (!callback)
-        return;
-    if (roomId.isEmpty()) {
-        callback(invalidRequest<ListenTogetherStatistics>(
-            StatisticsPath, QStringLiteral("roomId must not be empty")));
-        return;
-    }
-    QJsonArray ids;
-    for (qint64 userId : std::as_const(userIds)) {
-        if (userId > 0)
-            ids.append(QString::number(userId));
-    }
-    if (ids.isEmpty()) {
-        callback(invalidRequest<ListenTogetherStatistics>(
-            StatisticsPath, QStringLiteral("at least one userId is required")));
-        return;
-    }
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("roomId"), roomId);
-    form.addQueryItem(QStringLiteral("roomUserIds"),
-                      QString::fromUtf8(QJsonDocument(ids).toJson(QJsonDocument::Compact)));
-    postFormJson(client, context, decodeEndpoint(StatisticsPath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherStatistics>::failure(root.error));
-            return;
-        }
-        callback(parseRelationStatistics(*root.value));
-    }, true);
+    if (!cb || !requireArg<ListenTogetherStatistics>(!roomId.isEmpty(), StatisticsPath, "roomId must not be empty", cb)) return;
+    const QJsonArray ids = positiveIdStrings(userIds);
+    if (!requireArg<ListenTogetherStatistics>(!ids.isEmpty(), StatisticsPath, "at least one userId is required", cb)) return;
+    fetchPostForm<ListenTogetherStatistics>(client, context, QString::fromLatin1(StatisticsPath),
+        buildForm({{"roomId", roomId}, {"roomUserIds", compactJson(ids)}}), true, parseRelationStatistics, std::move(cb));
 }
 
-void reportVipGift(NcmClient &client, QString sku, qint64 receiver, QString roomId,
-                   QObject *context, ResultCallback callback)
+void reportVipGift(NcmClient &client, QString sku, qint64 receiver, QString roomId, QObject *context, ResultCallback cb)
 {
-    if (!callback)
-        return;
-    if (roomId.isEmpty()) {
-        callback(invalidRequest<ListenTogetherResult>(
-            VipGiftPath, QStringLiteral("roomId must not be empty")));
-        return;
-    }
-    if (sku.isEmpty()) {
-        callback(invalidRequest<ListenTogetherResult>(
-            VipGiftPath, QStringLiteral("sku must not be empty")));
-        return;
-    }
-    if (receiver <= 0) {
-        callback(invalidRequest<ListenTogetherResult>(
-            VipGiftPath, QStringLiteral("receiver must be positive")));
-        return;
-    }
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("sku"), sku);
-    form.addQueryItem(QStringLiteral("receiver"), QString::number(receiver));
-    form.addQueryItem(QStringLiteral("roomId"), roomId);
-    postFormJson(client, context, decodeEndpoint(VipGiftPath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherResult>::failure(root.error));
-            return;
-        }
-        callback(parseActionResult(*root.value));
-    }, true);
+    if (!cb || !requireArg<ListenTogetherResult>(!sku.isEmpty(), VipGiftPath, "sku must not be empty", cb)
+        || !requireArg<ListenTogetherResult>(receiver > 0, VipGiftPath, "receiver must be positive", cb)) return;
+    postRoomAction(client, context, VipGiftPath, roomId, buildForm({{"sku", sku}, {"receiver", QString::number(receiver)}}), std::move(cb), true);
 }
 
-void notifyPlaylistChange(NcmClient &client, QString roomId, QObject *context,
-                          ResultCallback callback)
-{
-    if (!callback)
-        return;
-    if (roomId.isEmpty()) {
-        callback(invalidRequest<ListenTogetherResult>(
-            SyncNoticePath, QStringLiteral("roomId must not be empty")));
-        return;
-    }
-    QUrlQuery form;
-    form.addQueryItem(QStringLiteral("roomId"), roomId);
-    postFormJson(client, context, decodeEndpoint(SyncNoticePath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<ListenTogetherResult>::failure(root.error));
-            return;
-        }
-        callback(parseActionResult(*root.value));
-    }, true);
-}
+void notifyPlaylistChange(NcmClient &client, QString roomId, QObject *context, ResultCallback cb) { postRoomAction(client, context, SyncNoticePath, roomId, {}, std::move(cb), true); }
 
 } // namespace ncm::sdk

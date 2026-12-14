@@ -13,43 +13,35 @@ private slots:
         qint64 suspended = 500;
         SystemSleep sleep(nullptr, [&suspended] { return suspended; });
         QSignalSpy resumed(&sleep, &SystemSleep::resumed);
-
-        suspended += 300;   // 两个时钟的正常漂移，不是睡眠
-        QMetaObject::invokeMethod(&sleep, "checkClock");
-        QCOMPARE(resumed.count(), 0);
-
-        suspended += 30 * 60 * 1000;   // 睡了半小时
-        QMetaObject::invokeMethod(&sleep, "checkClock");
-        QMetaObject::invokeMethod(&sleep, "checkClock");
+        suspended += 300; QMetaObject::invokeMethod(&sleep, "checkClock"); QCOMPARE(resumed.count(), 0);
+        suspended += 30 * 60 * 1000;
+        QMetaObject::invokeMethod(&sleep, "checkClock"); QMetaObject::invokeMethod(&sleep, "checkClock");
         QCOMPARE(resumed.count(), 1);
     }
 
-    void logindWakeIsNotReportedAgainByTheClock()
+    void logindAndClockDeduplicateWake_data()
     {
+        QTest::addColumn<bool>("clockFirst");
+        QTest::newRow("logind-first") << false;
+        QTest::newRow("clock-first") << true;
+    }
+
+    void logindAndClockDeduplicateWake()
+    {
+        QFETCH(bool, clockFirst);
         qint64 suspended = 0;
         SystemSleep sleep(nullptr, [&suspended] { return suspended; });
-        QSignalSpy before(&sleep, &SystemSleep::aboutToSleep);
-        QSignalSpy resumed(&sleep, &SystemSleep::resumed);
-
+        QSignalSpy before(&sleep, &SystemSleep::aboutToSleep), resumed(&sleep, &SystemSleep::resumed);
         QMetaObject::invokeMethod(&sleep, "onPrepareForSleep", Q_ARG(bool, true));
         QCOMPARE(before.count(), 1);
         suspended += 60 * 1000;
-        QMetaObject::invokeMethod(&sleep, "onPrepareForSleep", Q_ARG(bool, false));
-        QMetaObject::invokeMethod(&sleep, "checkClock");
-        QCOMPARE(resumed.count(), 1);
-    }
-
-    // 反过来：时钟先发现、logind 的醒来信号后到
-    void clockWakeIsNotReportedAgainByLogind()
-    {
-        qint64 suspended = 0;
-        SystemSleep sleep(nullptr, [&suspended] { return suspended; });
-        QSignalSpy resumed(&sleep, &SystemSleep::resumed);
-
-        QMetaObject::invokeMethod(&sleep, "onPrepareForSleep", Q_ARG(bool, true));
-        suspended += 60 * 1000;
-        QMetaObject::invokeMethod(&sleep, "checkClock");
-        QMetaObject::invokeMethod(&sleep, "onPrepareForSleep", Q_ARG(bool, false));
+        if (clockFirst) {
+            QMetaObject::invokeMethod(&sleep, "checkClock");
+            QMetaObject::invokeMethod(&sleep, "onPrepareForSleep", Q_ARG(bool, false));
+        } else {
+            QMetaObject::invokeMethod(&sleep, "onPrepareForSleep", Q_ARG(bool, false));
+            QMetaObject::invokeMethod(&sleep, "checkClock");
+        }
         QCOMPARE(resumed.count(), 1);
     }
 };

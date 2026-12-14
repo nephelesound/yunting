@@ -32,74 +32,43 @@ class SdkRadioTest : public QObject {
 private slots:
     void parsesStation()
     {
-        QJsonObject root{{"code", 200}, {"data", radioObject()}};
-        const auto result = parseRadioStation(root);
+        const auto result = parseRadioStation({{"code", 200}, {"data", radioObject()}});
         QVERIFY2(result.ok(), qPrintable(result.error.message));
-        QCOMPARE(result.value->id, qint64(7));
-        QCOMPARE(result.value->djName, QStringLiteral("主播"));
-        QCOMPARE(result.value->programCount, qint64(3));
+        QVERIFY(result.value->id == 7 && result.value->djName == QStringLiteral("主播") && result.value->programCount == 3);
     }
 
     void parsesProgram()
     {
-        QJsonObject root{{"code", 200}, {"program", programObject()}};
-        const auto result = parseRadioProgram(root);
+        const auto result = parseRadioProgram({{"code", 200}, {"program", programObject()}});
         QVERIFY2(result.ok(), qPrintable(result.error.message));
         const RadioProgram &out = *result.value;
-        QCOMPARE(out.id, qint64(66));
-        QCOMPARE(out.duration, qint64(794));
-        QCOMPARE(out.mainSongId, qint64(55));
-        QCOMPARE(out.mainSongDuration, qint64(65));
-        QCOMPARE(out.artists, QStringList{QStringLiteral("歌手")});
-        QCOMPARE(out.cover, QStringLiteral("http://program"));
-        QCOMPARE(out.radio.name, QStringLiteral("电台"));
+        QVERIFY(out.id == 66 && out.duration == 794 && out.mainSongId == 55 && out.mainSongDuration == 65
+                && out.artists == QStringList{QStringLiteral("歌手")} && out.cover == QStringLiteral("http://program")
+                && out.radio.name == QStringLiteral("电台"));
 
-        // 节目 map：主歌 id + 文档里的节目覆盖，另带节目字段；封面保持原图
         const QVariantMap map = programToVariantMap(out);
-        QCOMPARE(map.value("id").toDouble(), 55.0);
-        QCOMPARE(map.value("name").toString(), QStringLiteral("节目"));
-        QCOMPARE(map.value("artist").toString(), QStringLiteral("主播"));
-        QCOMPARE(map.value("album").toString(), QStringLiteral("电台"));
-        QCOMPARE(map.value("cover").toString(), QStringLiteral("http://program"));
-        QCOMPARE(map.value("dur").toDouble(), 65.0);
-        QCOMPARE(map.value("playable").toBool(), true);
-        QCOMPARE(map.value("programId").toDouble(), 66.0);
-        QCOMPARE(map.value("radioId").toDouble(), 7.0);
-        QCOMPARE(map.value("serial").toDouble(), 31.0);
-        QCOMPARE(map.value("createTime").toDouble(), 1700000000000.0);
-        QCOMPARE(map.value("description").toString(), QStringLiteral("节目简介"));
+        QCOMPARE(map.value("id").toDouble(), 55.0); QCOMPARE(map.value("name").toString(), QStringLiteral("节目"));
+        QCOMPARE(map.value("artist").toString(), QStringLiteral("主播")); QCOMPARE(map.value("album").toString(), QStringLiteral("电台"));
+        QCOMPARE(map.value("cover").toString(), QStringLiteral("http://program")); QCOMPARE(map.value("dur").toDouble(), 65.0);
+        QCOMPARE(map.value("playable").toBool(), true); QCOMPARE(map.value("programId").toDouble(), 66.0);
+        QCOMPARE(map.value("radioId").toDouble(), 7.0); QCOMPARE(map.value("serial").toDouble(), 31.0);
+        QCOMPARE(map.value("createTime").toDouble(), 1700000000000.0); QCOMPARE(map.value("description").toString(), QStringLiteral("节目简介"));
         QCOMPARE(map.size(), 21);
     }
 
-    // byradio 的部分节目只带 mainTrackId：播放 id 不能因此丢掉
     void fallsBackToMainTrackId()
     {
-        QJsonObject program{{"id", 66}, {"name", "节目"}, {"mainTrackId", 55}};
-        QJsonObject root{{"code", 200}, {"program", program}};
-        const auto result = parseRadioProgram(root);
+        const auto result = parseRadioProgram({{"code", 200}, {"program", QJsonObject{{"id", 66}, {"name", "节目"}, {"mainTrackId", 55}}}});
         QVERIFY2(result.ok(), qPrintable(result.error.message));
         QCOMPARE(result.value->mainSongId, qint64(55));
     }
 
-    void parsesRecommendations()
+    void parsesRecommendationsAndPage()
     {
-        QJsonObject root{{"code", 200}, {"result", QJsonArray{
-            QJsonObject{{"id", 66}, {"program", programObject()}}}}};
-        const auto result = parseRecommendedPrograms(root);
-        QVERIFY2(result.ok(), qPrintable(result.error.message));
-        QCOMPARE(result.value->size(), 1);
-        QCOMPARE(result.value->first().radio.id, qint64(7));
-    }
-
-    void parsesProgramPage()
-    {
-        QJsonObject root{{"code", 200}, {"count", 1}, {"more", true},
-                         {"programs", QJsonArray{programObject()}}};
-        const auto result = parseRadioProgramPage(root);
-        QVERIFY2(result.ok(), qPrintable(result.error.message));
-        QCOMPARE(result.value->count, qint64(1));
-        QCOMPARE(result.value->more, true);
-        QCOMPARE(result.value->items.first().name, QStringLiteral("节目"));
+        const auto rec = parseRecommendedPrograms({{"code", 200}, {"result", QJsonArray{QJsonObject{{"id", 66}, {"program", programObject()}}}}});
+        QVERIFY(rec.ok() && rec.value->size() == 1 && rec.value->first().radio.id == 7);
+        const auto page = parseRadioProgramPage({{"code", 200}, {"count", 1}, {"more", true}, {"programs", QJsonArray{programObject()}}});
+        QVERIFY(page.ok() && page.value->count == 1 && page.value->more && page.value->items.first().name == QStringLiteral("节目"));
     }
 
     void missingStationDataIsParseError()

@@ -15,92 +15,28 @@ constexpr auto FollowedsPath = "api/user/getfolloweds/";
 constexpr auto LevelPath = "api/user/level";
 constexpr auto SubcountPath = "api/subcount";
 
-QString fieldPath(const QString &objectPath, const char *key)
+Result<SocialUser> userFrom(const QJsonObject &object, const QString &path, const char *endpoint)
 {
-    return objectPath + QLatin1Char('.') + QLatin1String(key);
+    JsonReader r(object, path);
+    SocialUser u{r.integer("userId"), r.string("nickname"), r.string("avatarUrl"),
+                 r.object("pendantData").value(QStringLiteral("imageUrl")).toString(),
+                 r.object("avatarDetail").value(QStringLiteral("identityIconUrl")).toString(),
+                 r.string("signature"), static_cast<int>(r.integer("gender")),
+                 r.boolean("followed"), r.boolean("mutual"), static_cast<int>(r.integer("vipType")), vipLevel(object)};
+    return r.ok() ? Result<SocialUser>::success(u) : parseFailure<SocialUser>(QString::fromLatin1(endpoint), r, path);
 }
 
-QString indexedPath(const QString &arrayPath, qsizetype index)
+Result<FollowPage> parseFollowPage(const QJsonObject &root, const char *listKey, const char *endpoint, const QString &rootPath)
 {
-    return arrayPath + QLatin1Char('[') + QString::number(index) + QLatin1Char(']');
+    const auto arr = requireArray(root, listKey, rootPath, endpoint);
+    if (!arr) return Result<FollowPage>::failure(arr.error);
+    JsonReader r(root, rootPath);
+    const bool more = r.boolean("more");
+    if (!r.ok()) return parseFailure<FollowPage>(endpoint, r, fieldPath(rootPath, "more"));
+    auto users = parseObjectArray<SocialUser>(*arr.value, fieldPath(rootPath, listKey), QString::fromLatin1(endpoint),
+        [endpoint](const QJsonObject &obj, const QString &itemPath) { return userFrom(obj, itemPath, endpoint); });
+    return users ? Result<FollowPage>::success({std::move(*users.value), more}) : Result<FollowPage>::failure(users.error);
 }
-
-int readCount(JsonReader &reader, const QString &objectPath, const char *key,
-              QString *badPath)
-{
-    const int value = static_cast<int>(reader.integer(key));
-    if (!reader.ok() && badPath->isEmpty())
-        *badPath = fieldPath(objectPath, key);
-    return value;
-}
-
-double readNumber(JsonReader &reader, const QString &objectPath, const char *key,
-                  QString *badPath)
-{
-    const double value = reader.number(key);
-    if (!reader.ok() && badPath->isEmpty())
-        *badPath = fieldPath(objectPath, key);
-    return value;
-}
-
-QString readString(JsonReader &reader, const QString &objectPath, const char *key,
-                   QString *badPath)
-{
-    const QString value = reader.string(key);
-    if (!reader.ok() && badPath->isEmpty())
-        *badPath = fieldPath(objectPath, key);
-    return value;
-}
-
-Result<SocialUser> userFrom(const QJsonObject &object, const QString &path,
-                            const char *endpoint)
-{
-    JsonReader reader(object, path);
-    SocialUser user;
-    user.id = reader.integer("userId");
-    user.name = reader.string("nickname");
-    user.avatar = reader.string("avatarUrl");
-    user.pendant = reader.object("pendantData").value(QStringLiteral("imageUrl")).toString();
-    user.identityIcon = reader.object("avatarDetail").value(QStringLiteral("identityIconUrl")).toString();
-    user.signature = reader.string("signature");
-    user.gender = static_cast<int>(reader.integer("gender"));
-    user.followed = reader.boolean("followed");
-    user.mutual = reader.boolean("mutual");
-    user.vipType = static_cast<int>(reader.integer("vipType"));
-    user.vipLevel = vipLevel(object);
-    if (!reader.ok())
-        return parseFailure<SocialUser>(QString::fromLatin1(endpoint), reader, path);
-    return Result<SocialUser>::success(user);
-}
-
-Result<FollowPage> parseFollowPage(const QJsonObject &root, const char *listKey,
-                                   const char *endpoint, const QString &rootPath)
-{
-    JsonReader reader(root, rootPath);
-    const QJsonArray rows = reader.array(listKey);
-    const QString listPath = fieldPath(rootPath, listKey);
-    if (!reader.ok())
-        return parseFailure<FollowPage>(QString::fromLatin1(endpoint), reader, listPath);
-
-    FollowPage page;
-    page.more = reader.boolean("more");
-    if (!reader.ok())
-        return parseFailure<FollowPage>(QString::fromLatin1(endpoint), reader,
-                                        fieldPath(rootPath, "more"));
-
-    page.items.reserve(rows.size());
-    for (qsizetype i = 0; i < rows.size(); ++i) {
-        const QString itemPath = indexedPath(listPath, i);
-        if (!rows.at(i).isObject())
-            return itemTypeFailure<FollowPage>(QString::fromLatin1(endpoint), itemPath);
-        const auto parsed = userFrom(rows.at(i).toObject(), itemPath, endpoint);
-        if (!parsed)
-            return Result<FollowPage>::failure(parsed.error);
-        page.items.append(*parsed.value);
-    }
-    return Result<FollowPage>::success(page);
-}
-
 } // namespace
 
 Result<FollowPage> parseUserFollows(const QJsonObject &root)
@@ -110,54 +46,28 @@ Result<FollowPage> parseUserFollows(const QJsonObject &root)
 
 Result<FollowPage> parseUserFolloweds(const QJsonObject &root)
 {
-    return parseFollowPage(root, "followeds", FollowedsPath,
-                           QStringLiteral("userFolloweds"));
+    return parseFollowPage(root, "followeds", FollowedsPath, QStringLiteral("userFolloweds"));
 }
 
 Result<UserLevel> parseUserLevel(const QJsonObject &root)
 {
-    const QString rootPath = QStringLiteral("userLevel");
-    const QString dataPath = fieldPath(rootPath, "data");
-    JsonReader rootReader(root, rootPath);
-    const QJsonObject data = rootReader.object("data");
-    if (!rootReader.ok())
-        return parseFailure<UserLevel>(QString::fromLatin1(LevelPath), rootReader, dataPath);
-    // The current Store treats missing, null and empty data alike: there is no
-    // level to display, so the request failed even though the envelope was 200.
-    if (data.isEmpty())
-        return missingFailure<UserLevel>(QString::fromLatin1(LevelPath), dataPath,
-                                         QStringLiteral("object"));
-
-    JsonReader reader(data, dataPath);
-    UserLevel level;
-    QString badPath;
-    level.level = readCount(reader, dataPath, "level", &badPath);
-    level.nowPlayCount = readCount(reader, dataPath, "nowPlayCount", &badPath);
-    level.nextPlayCount = readCount(reader, dataPath, "nextPlayCount", &badPath);
-    level.nowLoginCount = readCount(reader, dataPath, "nowLoginCount", &badPath);
-    level.nextLoginCount = readCount(reader, dataPath, "nextLoginCount", &badPath);
-    level.progress = readNumber(reader, dataPath, "progress", &badPath);
-    level.info = readString(reader, dataPath, "info", &badPath);
-    if (!reader.ok())
-        return parseFailure<UserLevel>(QString::fromLatin1(LevelPath), reader, badPath);
-    return Result<UserLevel>::success(level);
+    const auto data = requireObject(root, "data", QStringLiteral("userLevel"), LevelPath);
+    if (!data) return Result<UserLevel>::failure(data.error);
+    if (data.value->isEmpty()) return missingFailure<UserLevel>(QString::fromLatin1(LevelPath), QStringLiteral("userLevel.data"), QStringLiteral("object"));
+    JsonReader r(*data.value, QStringLiteral("userLevel.data"));
+    UserLevel level{static_cast<int>(r.integer("level")), static_cast<int>(r.integer("nowPlayCount")),
+                    static_cast<int>(r.integer("nextPlayCount")), static_cast<int>(r.integer("nowLoginCount")),
+                    static_cast<int>(r.integer("nextLoginCount")), r.number("progress"), r.string("info")};
+    return r.ok() ? Result<UserLevel>::success(level) : parseFailure<UserLevel>(QString::fromLatin1(LevelPath), r);
 }
 
 Result<UserSubcount> parseUserSubcount(const QJsonObject &root)
 {
-    const QString rootPath = QStringLiteral("userSubcount");
-    JsonReader reader(root, rootPath);
-    UserSubcount counts;
-    QString badPath;
-    counts.artistCount = readCount(reader, rootPath, "artistCount", &badPath);
-    counts.createdPlaylistCount =
-        readCount(reader, rootPath, "createdPlaylistCount", &badPath);
-    counts.subPlaylistCount = readCount(reader, rootPath, "subPlaylistCount", &badPath);
-    counts.mvCount = readCount(reader, rootPath, "mvCount", &badPath);
-    counts.djRadioCount = readCount(reader, rootPath, "djRadioCount", &badPath);
-    if (!reader.ok())
-        return parseFailure<UserSubcount>(QString::fromLatin1(SubcountPath), reader, badPath);
-    return Result<UserSubcount>::success(counts);
+    JsonReader r(root, QStringLiteral("userSubcount"));
+    UserSubcount c{static_cast<int>(r.integer("artistCount")), static_cast<int>(r.integer("createdPlaylistCount")),
+                   static_cast<int>(r.integer("subPlaylistCount")), static_cast<int>(r.integer("mvCount")),
+                   static_cast<int>(r.integer("djRadioCount"))};
+    return r.ok() ? Result<UserSubcount>::success(c) : parseFailure<UserSubcount>(QString::fromLatin1(SubcountPath), r);
 }
 
 } // namespace ncm::sdk

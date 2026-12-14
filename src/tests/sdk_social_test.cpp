@@ -30,84 +30,40 @@ class SdkSocialTest : public QObject {
 private slots:
     void parsesEvents()
     {
-        const QJsonObject root{{"code", 200}, {"more", true}, {"size", 10},
-                               {"lasttime", 1234},
-                               {"events", QJsonArray{eventObject()}}};
-        const auto result = parseUserEvents(root);
+        const auto result = parseUserEvents({{"code", 200}, {"more", true}, {"size", 10}, {"lasttime", 1234}, {"events", QJsonArray{eventObject()}}});
         QVERIFY2(result.ok(), qPrintable(result.error.message));
-        QCOMPARE(result.value->more, true);
-        QCOMPARE(result.value->lasttime, qint64(1234));
+        QVERIFY(result.value->more && result.value->lasttime == 1234);
         const UserEvent &event = result.value->items.first();
-        QCOMPARE(event.id, qint64(9));
-        QCOMPARE(event.actionName, QStringLiteral("宝藏音乐"));
-        QCOMPARE(event.user.name, QStringLiteral("示例用户"));
-        QCOMPARE(event.title, QStringLiteral("标题"));
-        QCOMPARE(event.likeCount, qint64(7));
-        QCOMPARE(event.resource.id, qint64(42));
-        QCOMPARE(event.resource.resourceType, 2);
+        QVERIFY(event.id == 9 && event.actionName == QStringLiteral("宝藏音乐") && event.user.name == QStringLiteral("示例用户")
+                && event.title == QStringLiteral("标题") && event.likeCount == 7 && event.resource.id == 42 && event.resource.resourceType == 2);
     }
 
     void parsesFallbackContentWhenResourceInfoIsNull()
     {
-        const QString json = QStringLiteral(
-            "{\"msg\":\"动态正文\",\"title\":\"动态标题\","
-            "\"resource\":{\"mlogBaseData\":{\"coverUrl\":\"http://mlog\"}}}");
-        QJsonObject info{{"resourceId", 88}, {"resourceType", 2},
-                         {"commentThread", QJsonObject{{"resourceType", 2}}}};
-        QJsonObject event{{"id", 10}, {"actName", "发布动态"}, {"json", json},
-                          {"user", QJsonObject{{"userId", 1001}, {"nickname", "用户"}}},
-                          {"info", info}};
-        const auto result = parseUserEvents(
-            QJsonObject{{"code", 200}, {"events", QJsonArray{event}}});
+        const QString json = QStringLiteral("{\"msg\":\"动态正文\",\"title\":\"动态标题\",\"resource\":{\"mlogBaseData\":{\"coverUrl\":\"http://mlog\"}}}");
+        const QJsonObject info{{"resourceId", 88}, {"resourceType", 2}, {"commentThread", QJsonObject{{"resourceType", 2}}}};
+        const auto result = parseUserEvents({{"code", 200}, {"events", QJsonArray{QJsonObject{
+            {"id", 10}, {"actName", "发布动态"}, {"json", json}, {"user", QJsonObject{{"userId", 1001}, {"nickname", "用户"}}}, {"info", info}}}}});
         QVERIFY2(result.ok(), qPrintable(result.error.message));
         const UserEvent &out = result.value->items.first();
-        QCOMPARE(out.title, QStringLiteral("动态标题"));
-        QCOMPARE(out.description, QStringLiteral("动态正文"));
-        QCOMPARE(out.resource.id, qint64(88));
-        QCOMPARE(out.resource.cover, QStringLiteral("http://mlog"));
+        QVERIFY(out.title == QStringLiteral("动态标题") && out.description == QStringLiteral("动态正文")
+                && out.resource.id == 88 && out.resource.cover == QStringLiteral("http://mlog"));
     }
 
     void missingEventsIsParseError()
     {
         const auto result = parseUserEvents(QJsonObject{{"code", 200}});
-        QVERIFY(!result.ok());
-        QCOMPARE(result.error.kind, ErrorKind::Parse);
-        QVERIFY(result.error.message.contains(QStringLiteral("events")));
+        QVERIFY(!result.ok() && result.error.kind == ErrorKind::Parse && result.error.message.contains(QStringLiteral("events")));
     }
 
     void invalidEventActionsFailWithoutRequest()
     {
         NcmClient client(nullptr, false);
-
-        bool forwarded = false;
-        ErrorKind forwardKind = ErrorKind::Api;
-        forwardEvent(client, 0, 0, QString(), nullptr, [&](Result<bool> result) {
-            forwarded = true;
-            if (!result)
-                forwardKind = result.error.kind;
-        });
-        QVERIFY(forwarded);
-        QCOMPARE(forwardKind, ErrorKind::InvalidRequest);
-
-        bool deleted = false;
-        ErrorKind deleteKind = ErrorKind::Api;
-        deleteEvent(client, 0, nullptr, [&](Result<bool> result) {
-            deleted = true;
-            if (!result)
-                deleteKind = result.error.kind;
-        });
-        QVERIFY(deleted);
-        QCOMPARE(deleteKind, ErrorKind::InvalidRequest);
-
-        bool privateSet = false;
-        ErrorKind privacyKind = ErrorKind::Api;
-        setEventPrivacy(client, 5, 3, nullptr, [&](Result<bool> result) {
-            privateSet = true;
-            if (!result)
-                privacyKind = result.error.kind;
-        });
-        QVERIFY(privateSet);
-        QCOMPARE(privacyKind, ErrorKind::InvalidRequest);
+        ErrorKind fKind = ErrorKind::Api, dKind = ErrorKind::Api, pKind = ErrorKind::Api;
+        forwardEvent(client, 0, 0, QString(), nullptr, [&](Result<bool> r) { fKind = r.error.kind; });
+        deleteEvent(client, 0, nullptr, [&](Result<bool> r) { dKind = r.error.kind; });
+        setEventPrivacy(client, 5, 3, nullptr, [&](Result<bool> r) { pKind = r.error.kind; });
+        QVERIFY(fKind == ErrorKind::InvalidRequest && dKind == ErrorKind::InvalidRequest && pKind == ErrorKind::InvalidRequest);
     }
 };
 

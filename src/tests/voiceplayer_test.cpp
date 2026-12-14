@@ -43,18 +43,13 @@ class VoicePlayerTest : public QObject {
     }
 
 private slots:
-    void initTestCase()
-    {
-        qputenv("YUNTING_TEST_AO_NULL", "1");
-        QVERIFY(m_dir.isValid());
-    }
+    void initTestCase() { qputenv("YUNTING_TEST_AO_NULL", "1"); QVERIFY(m_dir.isValid()); }
 
     void playsToTheEndThenIdles()
     {
-        VoicePlayer player;
-        const QString url = clip("short.wav", 1.5);
+        VoicePlayer player; const QString url = clip("short.wav", 1.5);
         player.toggle(url);
-        QTRY_VERIFY_WITH_TIMEOUT(player.position() > 0, 5000);   // 真的放起来了，没被旧的 idle 清掉
+        QTRY_VERIFY_WITH_TIMEOUT(player.position() > 0, 5000);
         QCOMPARE(player.source(), url);
         QTRY_COMPARE_WITH_TIMEOUT(player.source(), QString(), 5000);
         QCOMPARE(player.position(), 0.0);
@@ -62,31 +57,23 @@ private slots:
 
     void togglingThePlayingClipStops()
     {
-        VoicePlayer player;
-        const QString url = clip("long-a.wav", 3);
-        player.toggle(url);
-        QTRY_VERIFY_WITH_TIMEOUT(player.position() > 0, 5000);
-        player.toggle(url);
-        QCOMPARE(player.source(), QString());
+        VoicePlayer player; const QString url = clip("long-a.wav", 3);
+        player.toggle(url); QTRY_VERIFY_WITH_TIMEOUT(player.position() > 0, 5000);
+        player.toggle(url); QCOMPARE(player.source(), QString());
     }
 
     void switchingClipsKeepsTheNewOne()
     {
-        VoicePlayer player;
-        const QString first = clip("long-b.wav", 3);
-        const QString second = clip("long-c.wav", 3);
-        player.toggle(first);
-        QTRY_VERIFY_WITH_TIMEOUT(player.position() > 0, 5000);
-        player.toggle(second);
-        QTest::qWait(500);   // 旧那条的 end-file 在这期间到达
+        VoicePlayer player; const QString first = clip("long-b.wav", 3), second = clip("long-c.wav", 3);
+        player.toggle(first); QTRY_VERIFY_WITH_TIMEOUT(player.position() > 0, 5000);
+        player.toggle(second); QTest::qWait(500);
         QCOMPARE(player.source(), second);
     }
 
     void missingFileFallsBackToIdle()
     {
         VoicePlayer player;
-        const QString url = QUrl::fromLocalFile(m_dir.filePath("missing.wav")).toString();
-        player.toggle(url);
+        player.toggle(QUrl::fromLocalFile(m_dir.filePath("missing.wav")).toString());
         QTRY_COMPARE_WITH_TIMEOUT(player.source(), QString(), 5000);
     }
 };

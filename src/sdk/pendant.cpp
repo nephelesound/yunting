@@ -16,59 +16,31 @@ constexpr auto PendantPath = "api/pendant/user/get";
 Result<AvatarPendant> parseAvatarPendant(const QJsonObject &root)
 {
     const QString rootPath = QStringLiteral("avatarPendant");
-    JsonReader rootReader(root, rootPath);
-    const QJsonObject data = rootReader.object("data");
-    if (!rootReader.ok())
-        return parseFailure<AvatarPendant>(QString::fromLatin1(PendantPath), rootReader,
-                                           rootPath + QStringLiteral(".data"));
+    const QString dataPath = rootPath + QStringLiteral(".data");
+    const QString pendantPath = dataPath + QStringLiteral(".pendantData");
+    JsonReader rr(root, rootPath);
+    const QJsonObject data = rr.object("data");
+    if (!rr.ok()) return parseFailure<AvatarPendant>(QString::fromLatin1(PendantPath), rr, dataPath);
 
-    JsonReader dataReader(data, rootPath + QStringLiteral(".data"));
-    const QJsonValue pendantValue = data.value(QStringLiteral("pendantData"));
-    if (!dataReader.ok())
-        return parseFailure<AvatarPendant>(QString::fromLatin1(PendantPath), dataReader,
-                                           rootPath + QStringLiteral(".data.pendantData"));
-    if (pendantValue.isUndefined() || pendantValue.isNull()) {
-        // A null pendant is a successful "not wearing one", not a request
-        // failure; callers must be able to clear a previously cached pendant.
-        return Result<AvatarPendant>::success(AvatarPendant{});
-    }
-    if (!pendantValue.isObject())
-        return itemTypeFailure<AvatarPendant>(QString::fromLatin1(PendantPath),
-                                              rootPath + QStringLiteral(".data.pendantData"));
+    const QJsonValue pv = data.value(QStringLiteral("pendantData"));
+    // Null pendant means "not wearing one", not a request failure.
+    if (pv.isUndefined() || pv.isNull()) return Result<AvatarPendant>::success(AvatarPendant{});
+    if (!pv.isObject()) return itemTypeFailure<AvatarPendant>(QString::fromLatin1(PendantPath), pendantPath);
 
-    JsonReader reader(pendantValue.toObject(), rootPath + QStringLiteral(".data.pendantData"));
-    AvatarPendant pendant;
-    pendant.id = reader.integer("id");
-    pendant.name = reader.string("name");
-    pendant.imageUrl = reader.string("imageUrl");
-    pendant.androidUrl = reader.string("imageAndroidUrl");
-    pendant.iosUrl = reader.string("imageIosUrl");
-    pendant.pcUrl = reader.string("imagePCUrl");
-    pendant.previewUrl = reader.string("previewImageUrl");
-    pendant.type = static_cast<int>(reader.integer("type"));
-    pendant.status = static_cast<int>(reader.integer("status"));
-    if (!reader.ok())
-        return parseFailure<AvatarPendant>(QString::fromLatin1(PendantPath), reader,
-                                           rootPath + QStringLiteral(".data.pendantData"));
-    return Result<AvatarPendant>::success(std::move(pendant));
+    JsonReader r(pv.toObject(), pendantPath);
+    AvatarPendant p{r.integer("id"), r.string("name"), r.string("imageUrl"), r.string("imageAndroidUrl"),
+                    r.string("imageIosUrl"), r.string("imagePCUrl"), r.string("previewImageUrl"),
+                    static_cast<int>(r.integer("type")), static_cast<int>(r.integer("status"))};
+    if (!r.ok()) return parseFailure<AvatarPendant>(QString::fromLatin1(PendantPath), r, pendantPath);
+    return Result<AvatarPendant>::success(std::move(p));
 }
 
-void fetchAvatarPendant(NcmClient &client, qint64 userId, QObject *context,
-                        AvatarPendantCallback callback)
+void fetchAvatarPendant(NcmClient &client, qint64 userId, QObject *context, AvatarPendantCallback callback)
 {
-    if (!callback)
-        return;
     QUrlQuery form;
-    if (userId > 0)
-        form.addQueryItem(QStringLiteral("userId"), QString::number(userId));
-    postFormJson(client, context, QString::fromLatin1(PendantPath), std::move(form),
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<AvatarPendant>::failure(root.error));
-            return;
-        }
-        callback(parseAvatarPendant(*root.value));
-    }, true);
+    if (userId > 0) form.addQueryItem(QStringLiteral("userId"), QString::number(userId));
+    fetchPostForm<AvatarPendant>(client, context, QString::fromLatin1(PendantPath), std::move(form),
+                                 true, parseAvatarPendant, std::move(callback));
 }
 
 } // namespace ncm::sdk

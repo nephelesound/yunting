@@ -16,113 +16,52 @@ constexpr auto FriendsPath = "api/listen/together/mutual/follows/get/v2";
 
 QString firstString(const QJsonObject &object, std::initializer_list<const char *> keys)
 {
-    for (const char *key : keys) {
-        const QJsonValue value = object.value(QLatin1String(key));
-        if (value.isString() && !value.toString().isEmpty())
-            return value.toString();
-    }
+    for (const char *key : keys)
+        if (const QJsonValue v = object.value(QLatin1String(key)); v.isString() && !v.toString().isEmpty()) return v.toString();
     return {};
-}
-
-QString preferredPendant(const QJsonObject &pendant)
-{
-    return firstString(pendant, {"image", "imageAndroid", "imageIos"});
 }
 
 Result<FriendListening> friendFrom(const QJsonObject &object, const QString &path)
 {
-    JsonReader reader(object, path);
-    const QJsonObject userInfo = reader.object("userInfo");
-    if (!reader.ok())
-        return parseFailure<FriendListening>(FriendsPath, reader, path + QStringLiteral(".userInfo"));
-
-    JsonReader userReader(userInfo, path + QStringLiteral(".userInfo"));
-    FriendListeningUser user;
-    user.userId = userReader.integer("userId");
-    // 备注名（customNickname）在行上，不在 userInfo 里；没有备注时用昵称
-    user.name = firstString(object, {"customNickname"});
-    if (user.name.isEmpty())
-        user.name = firstString(userInfo, {"nickname"});
-    user.avatar = userReader.string("avatarUrl");
-    user.signature = userReader.string("signature");
-    user.mutual = userReader.boolean("mutual");
-    user.followed = userReader.boolean("followed");
-    user.vipType = static_cast<int>(userReader.integer("vipType"));
-    const QJsonObject avatarDetail = userReader.object("avatarDetail");
-    user.identityIcon = avatarDetail.value(QStringLiteral("identityIconUrl")).toString();
-    if (!userReader.ok())
-        return parseFailure<FriendListening>(FriendsPath, userReader,
-                                             path + QStringLiteral(".userInfo"));
-
-    const QJsonObject pendant = reader.object("pendant");
-    user.avatarPendant = preferredPendant(pendant);
-
-    FriendListening friendItem;
-    friendItem.user = std::move(user);
-    friendItem.user.vipLevel = vipLevel(userInfo);
-    friendItem.lastListen = reader.boolean("lastListen");
-    friendItem.listenStatus = static_cast<int>(reader.integer("listenStatus"));
-    friendItem.lastTime = reader.integer("lastTime");
-    friendItem.online = reader.boolean("online");
-    friendItem.inRoom = reader.boolean("inRoom");
-    friendItem.description = reader.string("description");
-    if (!reader.ok())
-        return parseFailure<FriendListening>(FriendsPath, reader, path);
-    return Result<FriendListening>::success(std::move(friendItem));
+    JsonReader r(object, path);
+    const QString userPath = fieldPath(path, "userInfo");
+    const QJsonObject userInfo = r.object("userInfo");
+    if (!r.ok()) return parseFailure<FriendListening>(FriendsPath, r, userPath);
+    JsonReader ur(userInfo, userPath);
+    FriendListeningUser user{
+        ur.integer("userId"),
+        firstString(object, {"customNickname"}).isEmpty() ? firstString(userInfo, {"nickname"}) : firstString(object, {"customNickname"}),
+        ur.string("avatarUrl"),
+        firstString(r.object("pendant"), {"image", "imageAndroid", "imageIos"}),
+        ur.object("avatarDetail").value(QStringLiteral("identityIconUrl")).toString(),
+        ur.string("signature"), ur.boolean("mutual"), ur.boolean("followed"),
+        static_cast<int>(ur.integer("vipType")), vipLevel(userInfo),
+    };
+    if (!ur.ok()) return parseFailure<FriendListening>(FriendsPath, ur, userPath);
+    FriendListening item{std::move(user), r.boolean("lastListen"), static_cast<int>(r.integer("listenStatus")),
+                         r.integer("lastTime"), r.boolean("online"), r.boolean("inRoom"), r.string("description")};
+    return r.ok() ? Result<FriendListening>::success(std::move(item)) : parseFailure<FriendListening>(FriendsPath, r, path);
 }
-
 } // namespace
 
 Result<FriendListeningPage> parseFriendListening(const QJsonObject &root)
 {
-    const QString rootPath = QStringLiteral("friendsListening");
-    JsonReader rootReader(root, rootPath);
+    const QString dataPath = QStringLiteral("friendsListening.data");
+    JsonReader rootReader(root, QStringLiteral("friendsListening"));
     const QJsonObject data = rootReader.object("data");
-    if (!rootReader.ok())
-        return parseFailure<FriendListeningPage>(FriendsPath, rootReader,
-                                                 rootPath + QStringLiteral(".data"));
-
-    JsonReader reader(data, rootPath + QStringLiteral(".data"));
-    const QJsonArray rows = reader.array("mutualFollowLists");
-    if (!reader.ok())
-        return parseFailure<FriendListeningPage>(FriendsPath, reader,
-                                                 rootPath + QStringLiteral(".data.mutualFollowLists"));
-
-    FriendListeningPage page;
-    page.streakGlobalSwitch = static_cast<int>(reader.integer("streakGlobalSwitch"));
-    page.streakUserSwitch = static_cast<int>(reader.integer("streakUserSwitch"));
-    page.matchButtonText = reader.string("matchButtonText");
-    if (!reader.ok())
-        return parseFailure<FriendListeningPage>(FriendsPath, reader,
-                                                 rootPath + QStringLiteral(".data"));
-
-    const QString listPath = rootPath + QStringLiteral(".data.mutualFollowLists");
-    page.items.reserve(rows.size());
-    for (qsizetype i = 0; i < rows.size(); ++i) {
-        const QString path = listPath + QLatin1Char('[') + QString::number(i) + QLatin1Char(']');
-        if (!rows.at(i).isObject())
-            return itemTypeFailure<FriendListeningPage>(FriendsPath, path);
-        const auto friendItem = friendFrom(rows.at(i).toObject(), path);
-        if (!friendItem)
-            return Result<FriendListeningPage>::failure(friendItem.error);
-        page.items.append(*friendItem.value);
-    }
-    return Result<FriendListeningPage>::success(std::move(page));
+    if (!rootReader.ok()) return parseFailure<FriendListeningPage>(FriendsPath, rootReader, dataPath);
+    return parsePagedObject<FriendListeningPage, FriendListening>(data, "mutualFollowLists", dataPath, FriendsPath,
+        [](JsonReader &r, FriendListeningPage &p) {
+            p.streakGlobalSwitch = static_cast<int>(r.integer("streakGlobalSwitch"));
+            p.streakUserSwitch = static_cast<int>(r.integer("streakUserSwitch"));
+            p.matchButtonText = r.string("matchButtonText");
+        }, friendFrom);
 }
 
-void fetchFriendListening(NcmClient &client, QObject *context,
-                          FriendListeningCallback callback)
+void fetchFriendListening(NcmClient &client, QObject *context, FriendListeningCallback callback)
 {
-    if (!callback)
-        return;
-    postFormJson(client, context, QString::fromLatin1(FriendsPath), {},
-                 [callback = std::move(callback)](Result<QJsonObject> root) {
-        if (!root) {
-            callback(Result<FriendListeningPage>::failure(root.error));
-            return;
-        }
-        callback(parseFriendListening(*root.value));
-    }, true);
+    fetchPostForm<FriendListeningPage>(client, context, QString::fromLatin1(FriendsPath), {}, true,
+                                       parseFriendListening, std::move(callback));
 }
 
 } // namespace ncm::sdk
