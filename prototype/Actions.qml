@@ -20,6 +20,17 @@ QtObject {
     signal playRequested(var tracks, int index)  // 不是曲目列表页的地方要放歌：听歌排行、私信里分享的歌
     signal playNowRequested(var track)           // 插到「下一首」并立刻放，队列不动：相似歌曲、外部链接
 
+    // 回收行时，焦点可能在行本身，也可能在行里的按钮上。避免按键操作复用后的另一项。
+    function clearFocusWithin(row: Item) {
+        const focused = row.Window.activeFocusItem;
+        for (let item = focused; item; item = item.parent) {
+            if (item === row) {
+                focused.focus = false;
+                return;
+            }
+        }
+    }
+
     function play(tracks, index) { if (index >= 0 && index < tracks.length) playRequested(tracks, index); }
 
     function trackMenu(track, context) { trackMenuRequested(track, context || {}); }

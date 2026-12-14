@@ -56,6 +56,8 @@ ScreenFrame {
         bottomMargin: Tokens.space6
         spacing: Tokens.space2
         clip: true
+        reuseItems: true
+        currentIndex: -1
         boundsBehavior: Flickable.StopAtBounds
         model: page.songs ? page.songs.items : []
         ScrollBar.vertical: AppScrollBar {}

@@ -302,6 +302,8 @@ ScreenFrame {
                 cellHeight: cellWidth - Tokens.space4 + Tokens.space2 + Tokens.height12 + Tokens.space4
                 bottomMargin: Tokens.space6
                 clip: true
+                reuseItems: true
+                currentIndex: -1
                 boundsBehavior: Flickable.StopAtBounds
                 model: page.user.playlists || []
                 ScrollBar.vertical: AppScrollBar {}
@@ -339,6 +341,8 @@ ScreenFrame {
                 bottomMargin: Tokens.space6
                 spacing: Tokens.space6
                 clip: true
+                reuseItems: true
+                currentIndex: -1
                 boundsBehavior: Flickable.StopAtBounds
                 model: GrowingModel {
                     values: page.events ? page.events.items : []
@@ -350,6 +354,10 @@ ScreenFrame {
 
                 delegate: ColumnLayout {
                     id: event
+                    ListView.onPooled: {
+                        eventMenu.close();
+                        Actions.clearFocusWithin(event);
+                    }
                     required property int index
                     readonly property var entry: page.events ? page.events.items[event.index] || ({}) : ({})
                     readonly property var resource: event.entry.resource || ({ kind: "other" })
@@ -507,6 +515,8 @@ ScreenFrame {
                     bottomMargin: Tokens.space6
                     spacing: Tokens.space2
                     clip: true
+                    reuseItems: true
+                    currentIndex: -1
                     boundsBehavior: Flickable.StopAtBounds
                     model: page.rank.tracks
                     ScrollBar.vertical: AppScrollBar {}
@@ -552,6 +562,8 @@ ScreenFrame {
                     cellHeight: Tokens.trackRow + Tokens.space2
                     bottomMargin: Tokens.space6
                     clip: true
+                    reuseItems: true
+                    currentIndex: -1
                     boundsBehavior: Flickable.StopAtBounds
                     model: people.list.items
                     ScrollBar.vertical: AppScrollBar {}

@@ -22,6 +22,7 @@ Item {
     Component { id: listenPopupComponent; ListenPopup { active: true } }
     Component { id: spyComponent; SignalSpy {} }
     Component { id: queueComponent; QueuePanel {} }
+    Component { id: gridComponent; TileGrid { width: 640; height: 500 } }
     Component { id: roomComponent; SimListenTogether {} }
     Component { id: barComponent; PlayerBar { width: root.width } }
     Component { id: listPageComponent; PlaylistPage { width: root.width; height: root.height } }
@@ -175,6 +176,38 @@ Item {
             panel.currentIndex = 1;                        // 切到下一首：B 离开「接下来」
             tryVerify(() => names() === "XD");
             verify(list.itemAtIndex(1) === rowD, "切歌后其余行原地保留");
+        }
+
+        function test_queueScrollAndReopenAfterSkipping() {
+            const tracks = Array.from({ length: 100 }, (_, i) => Object.assign({}, root.track, { id: i + 1 }));
+            const panel = createTemporaryObject(queueComponent, root, { queue: tracks, currentIndex: 0 });
+            const list = findChild(panel, "queueList");
+            panel.open();
+            tryVerify(() => panel.opened && list.itemAtIndex(0) !== null);
+            tryCompare(list.itemAtIndex(0), "opacity", 1);
+            const first = list.itemAtIndex(0);
+            first.focusTile();
+            for (let i = 0; i < 60 && first && first.index <= 0; ++i) {
+                list.contentY += Tokens.trackRow + list.spacing;
+                list.forceLayout();
+            }
+            verify(first && first.index > 0, "滚出视野的队列行被复用");
+            compare(first.track.id, tracks[first.index + 1].id);
+            compare(first.opacity, 1);
+            list.positionViewAtBeginning();
+            panel.close();
+            tryCompare(panel, "visible", false);
+            panel.currentIndex = 23;
+            panel.queue = tracks.slice(0, 70);
+            panel.open();
+            tryCompare(list, "count", 46);
+            tryVerify(() => panel.opened && list.itemAtIndex(0) !== null);
+            compare(list.itemAtIndex(0).track.id, tracks[24].id);
+            const moved = createTemporaryObject(spyComponent, root, { target: panel, signalName: "moveRequested" });
+            list.itemAtIndex(0).focusTile();
+            keyClick(Qt.Key_Down, Qt.AltModifier);
+            compare(moved.count, 1);
+            compare(Array.from(moved.signalArguments[0]), [24, 25]);
         }
 
         // 拖进度条：拖动中进度线跟着手、不跳转（逐步跳转会解出一串碎片，听起来是噪音）；松手只跳一次
@@ -513,6 +546,26 @@ Item {
             compare(tooWide, []);
         }
 
+        function test_gridScrollOpensTheNewItem() {
+            const items = Array.from({ length: 120 }, (_, i) => ({ id: i + 1, name: "歌单" + i, cover: "" }));
+            const grid = createTemporaryObject(gridComponent, root, { list: { items: items, more: false } });
+            const opened = createTemporaryObject(spyComponent, root, { target: grid, signalName: "opened" });
+            tryVerify(() => grid.itemAtIndex(0) !== null);
+            const tile = grid.itemAtIndex(0);
+            tile.forceActiveFocus();
+            for (let i = 0; i < 25; ++i) {
+                grid.contentY += grid.cellHeight;
+                grid.forceLayout();
+                if (tile && tile.modelData.id > 1 && tile.y >= grid.contentY && tile.y < grid.contentY + grid.height)
+                    break;
+            }
+            verify(tile && tile.modelData.id > 1);
+            verify(!tile.activeFocus);
+            mouseClick(tile, 10, 10);
+            compare(opened.count, 1);
+            compare(opened.signalArguments[0][0].id, tile.modelData.id);
+        }
+
         function test_cloudScrollReusesRowsWithoutKeepingFocus() {
             const tracks = Array.from({ length: 900 }, (_, i) =>
                 Object.assign({}, root.track, { id: root.track.id + i, name: "云盘曲目 " + (i + 1) }));
@@ -665,6 +718,48 @@ Item {
             compare(progress, 0.5);
             compare(afterCancel, "none");
             manager.destroy();
+        }
+
+        function test_commentPagesKeepExpandedReplies() {
+            const saved = Source.snapshot;
+            const latest = Source.latestComments.song;
+            const hot = { id: 1, user: "甲", content: "热评", time: 1, replyCount: 2 };
+            const reply = { id: 2, user: "乙", content: "回复".repeat(200), time: 2 };
+            const other = { id: 3, user: "丙", content: "最新", time: 3 };
+            function snapshot(items) {
+                return { personal: saved.personal, data: Object.assign({}, saved.data, {
+                    comments: { songId: 42, items: [hot], total: 2 },
+                    commentReplies: { songId: 42, commentId: hot.id, items: items, more: items.length < 2 }
+                }) };
+            }
+            try {
+                Source.snapshot = snapshot([reply]);
+                Source.setLatest("song", { owner: 42, items: [hot, other], total: 2, more: false, loading: false });
+                const view = createTemporaryObject(commentsComponent, root, { thread: Source.commentThread("song", 42) });
+                tryCompare(view, "count", 2);
+                tryVerify(() => view.itemAtIndex(1) !== null);
+                compare(view.itemAtIndex(1).modelData.id, other.id);
+                const first = view.itemAtIndex(0);
+                const height = first.height;
+                view.toggleThread(hot.id);
+                tryVerify(() => first.height > height);
+                const row = findChild(first, "replyRow");
+                const expand = findChild(row, "expandLink");
+                tryVerify(() => expand.visible);
+                waitForRendering(view);
+                mouseClick(expand, 4, expand.height / 2);
+                verify(row.expanded);
+                waitForRendering(view);
+                const expandedHeight = first.height;
+                Source.snapshot = snapshot([reply, other]);
+                tryVerify(() => first.height > expandedHeight);
+                verify(row === findChild(first, "replyRow") && row.expanded, "更多回复加载后保留已展开的正文");
+                view.toggleThread(hot.id);
+                tryCompare(first, "height", height);
+            } finally {
+                Source.setLatest("song", latest);
+                Source.snapshot = saved;
+            }
         }
 
         function test_commentScrollReusesRowsWithoutCarryingState() {

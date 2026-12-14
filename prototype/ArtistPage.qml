@@ -129,6 +129,7 @@ ScreenFrame {
                 bottomMargin: Tokens.space6
                 spacing: Tokens.space2
                 clip: true
+                reuseItems: true
                 boundsBehavior: Flickable.StopAtBounds
                 // 续取只追加新的行，滚动位置不变（见 GrowingModel）
                 model: GrowingModel { values: page.songs }
@@ -187,6 +188,8 @@ ScreenFrame {
                 cellHeight: cellWidth - Tokens.space4 + Tokens.space2 + Tokens.height12 + Tokens.space4
                 bottomMargin: Tokens.space6
                 clip: true
+                reuseItems: true
+                currentIndex: -1
                 boundsBehavior: Flickable.StopAtBounds
                 model: page.artist.albums
                 ScrollBar.vertical: AppScrollBar {}

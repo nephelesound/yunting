@@ -32,20 +32,22 @@ Kirigami.OverlayDrawer {
     signal moveRequested(int from, int to)   // 队列里的绝对位置
 
     readonly property var current: panel.currentIndex >= 0 && panel.currentIndex < panel.queue.length ? panel.queue[panel.currentIndex] : null
-    readonly property var upcoming: panel.queue.slice(panel.currentIndex + 1)
+    property var upcoming: []
 
     // 拖动时只在这份顺序表里挪（每项记着它在 upcoming 里的原位置 src），松手才提交给 Playback：
     // 若拖动中直接改队列，列表会整个重建、拖动随之中断
     ListModel { id: order }
-    property var synced: []   // 上次同步时的 upcoming：order 里的 src 指向它
 
     // 队列变了：按差异更新 order，不清空重建。移出一首、切到下一首、加一首都只动那一行（有过渡），
     // 其余行原地不动；拖动提交后顺序已经一致，只改 src。认不出的变化（换了整个队列）才整表重建
     function sync() {
-        const next = panel.upcoming.map(t => t.id);
+        if (!panel.visible)
+            return;
+        const upcoming = panel.queue.slice(panel.currentIndex + 1);
+        const next = upcoming.map(t => t.id);
         const shown = [];
         for (let i = 0; i < order.count; i++)
-            shown.push((panel.synced[order.get(i).src] || {}).id);
+            shown.push(panel.upcoming[order.get(i).src].id);
         const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
         const without = (a, k) => a.slice(0, k).concat(a.slice(k + 1));
         let k = 0;
@@ -57,7 +59,7 @@ Kirigami.OverlayDrawer {
             // 移出的那一行在淡出期间仍显示原来的歌，不跟着 upcoming 变成下一首
             const leaving = list.itemAtIndex(k);
             if (leaving)
-                leaving.frozen = panel.synced[order.get(k).src];
+                leaving.frozen = panel.upcoming[order.get(k).src];
             order.remove(k);
         } else if (next.length === shown.length + 1 && same(without(next, k), shown)) {
             order.insert(k, { src: k });
@@ -69,10 +71,11 @@ Kirigami.OverlayDrawer {
         for (let i = 0; i < order.count; i++)
             if (order.get(i).src !== i)
                 order.setProperty(i, "src", i);
-        panel.synced = panel.upcoming;
+        panel.upcoming = upcoming;
     }
-    onUpcomingChanged: panel.sync()
-    Component.onCompleted: panel.sync()
+    onVisibleChanged: panel.sync()
+    onQueueChanged: panel.sync()
+    onCurrentIndexChanged: panel.sync()
     // keepFocus：键盘挪动后队列更新，焦点要交给挪到新位置的那一行，才能连续按 Alt+↑/↓
     function commitMove(src, to, keepFocus) {
         if (src !== to)
@@ -419,6 +422,8 @@ Kirigami.OverlayDrawer {
             bottomMargin: Tokens.space6
             spacing: Tokens.space2
             clip: true
+            reuseItems: true
+            currentIndex: -1
             boundsBehavior: Flickable.StopAtBounds
             model: order
             ScrollBar.vertical: AppScrollBar {}
@@ -429,12 +434,15 @@ Kirigami.OverlayDrawer {
                 NumberAnimation { property: "y"; duration: Tokens.motionFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Tokens.easeOut }
             }
             remove: Transition {
+                enabled: panel.opened
                 NumberAnimation { property: "opacity"; to: 0; duration: Tokens.motionFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Tokens.easeOut }
             }
             add: Transition {
+                enabled: panel.opened
                 NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Tokens.motionBase; easing.type: Easing.BezierSpline; easing.bezierCurve: Tokens.easeOut }
             }
             displaced: Transition {
+                enabled: panel.opened
                 NumberAnimation { property: "y"; duration: Tokens.motionBase; easing.type: Easing.BezierSpline; easing.bezierCurve: Tokens.easeOut }
                 NumberAnimation { property: "opacity"; to: 1; duration: Tokens.motionBase }
             }
@@ -448,6 +456,11 @@ Kirigami.OverlayDrawer {
                 width: list.width - list.leftMargin - list.rightMargin
                 implicitHeight: tile.implicitHeight
                 function focusTile() { tile.forceActiveFocus(); }
+                ListView.onPooled: Actions.clearFocusWithin(row)
+                ListView.onReused: {
+                    row.frozen = null;
+                    row.opacity = 1;
+                }
 
                 // 把手悬挂在页边线外侧（与「正在播放」竖条同一处），曲目行本身仍从页边线开始
                 Kirigami.ListItemDragHandle {

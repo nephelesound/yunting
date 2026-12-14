@@ -33,7 +33,10 @@ AbstractButton {
     property var menuContext: ({})     // 交给曲目菜单：{ playlistId } 时多一项「从歌单中移除」
     // 列表复用这一行换成另一首时，底色直接是新一首的状态，不从上一首（例如正在播放）淡过去
     property bool pooled
-    ListView.onPooled: tile.pooled = true
+    ListView.onPooled: {
+        tile.pooled = true;
+        Actions.clearFocusWithin(tile);
+    }
     ListView.onReused: tile.pooled = false
 
     signal activated(int index)

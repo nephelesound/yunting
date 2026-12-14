@@ -30,13 +30,14 @@ ListView {
     readonly property var latest: pane.thread && pane.active ? Source.latestFor(pane.thread) : null
     function key(c) { return c.user + "\n" + c.time + "\n" + c.content; }
     readonly property var hotShown: pane.hot.items.slice(0, 3)
+    readonly property var latestItems: pane.latest ? pane.latest.items : []
     readonly property var rows: {
+        if (pane.hotShown.length === 0)
+            return pane.latestItems;
         const hotKeys = {};
         for (const c of pane.hotShown)
             hotKeys[pane.key(c)] = true;
-        const latest = (pane.latest ? pane.latest.items : []).filter(c => !hotKeys[pane.key(c)]);
-        return pane.hotShown.map(c => Object.assign({ group: "hot" }, c))
-            .concat(latest.map(c => Object.assign({ group: "latest" }, c)));
+        return pane.hotShown.concat(pane.latestItems.filter(c => !hotKeys[pane.key(c)]));
     }
 
     // 建立时 thread 先到、hot 还没求值：hot 没到就等它（hotLoaded 变了再来）
@@ -84,7 +85,7 @@ ListView {
     // 续取一页只追加新的行，滚动位置不变（直接用数组当 model 会整个重置、滚回顶部）
     model: GrowingModel {
         values: pane.rows
-        keyOf: c => c.group + "\n" + pane.key(c)
+        keyOf: c => c.id || pane.key(c)
     }
     ScrollBar.vertical: AppScrollBar {}
     WheelScroll { flickable: pane }
@@ -103,27 +104,20 @@ ListView {
         required property int index
         // 列表变短时旧的委托还会读一次，下标可能已越界：给一条完整的空评论，不给 {}（字段是 undefined 会报错）
         readonly property var modelData: pane.rows[entry.index]
-            || ({ id: 0, group: "", user: "", userId: 0, avatar: "", content: "", time: 0,
+            || ({ id: 0, user: "", userId: 0, avatar: "", content: "", time: 0,
                   likes: 0, liked: false, replyCount: 0, beReplied: null })
         width: ListView.view.width - pane.pendantRoom - Tokens.space4
         spacing: Tokens.space3
         ListView.onPooled: {
             commentRow.resetForReuse();
-            const focused = entry.Window.activeFocusItem;
-            for (let item = focused; item; item = item.parent) {
-                if (item === entry) {
-                    focused.focus = false;
-                    break;
-                }
-            }
+            Actions.clearFocusWithin(entry);
         }
 
         // 分组标题：每组第一条之前，与队列的「正在播放 / 接下来播放」同一种小节标题
         Label {
-            // 列表变短时旧的委托还在、前一行可能已经没了
-            visible: entry.index === 0 || pane.rows[entry.index - 1]?.group !== entry.modelData.group
+            visible: entry.index === 0 || entry.index === pane.hotShown.length
             Layout.topMargin: entry.index === 0 ? 0 : Tokens.space6
-            text: entry.modelData.group === "hot" ? "精彩评论"
+            text: entry.index < pane.hotShown.length ? "精彩评论"
                 : "最新评论" + (pane.latest && pane.latest.total > 0 ? " " + Format.count(pane.latest.total) : "")
             font.pixelSize: Tokens.textSm
             color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted)
@@ -147,33 +141,38 @@ ListView {
         }
 
         // 楼中楼：展开在这条下面，缩进到正文的左缘；一次只展开一条（后端只留最近展开的那一条）
-        ColumnLayout {
-            id: replies
-            readonly property var thread: pane.thread ? Source.replies(pane.thread, entry.modelData.id || 0) : ({ items: [], more: false, pending: false, failed: false })
-            visible: pane.openThread === entry.modelData.id && entry.modelData.id > 0
+        Loader {
+            active: pane.thread !== null && pane.openThread === entry.modelData.id && entry.modelData.id > 0
+            visible: active
             Layout.fillWidth: true
             Layout.leftMargin: Tokens.height8 + Tokens.space3
-            spacing: Tokens.space4
 
-            Repeater {
-                model: replies.visible ? replies.thread.items : []
-                delegate: CommentRow {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    comment: modelData
-                    likeable: false
-                    threadOf: entry.modelData.id || 0
-                    huggable: pane.canHug(modelData)
-                    onHugRequested: Source.hugComment(pane.thread, modelData)
+            sourceComponent: ColumnLayout {
+                id: replies
+                readonly property var thread: Source.replies(pane.thread, entry.modelData.id)
+                spacing: Tokens.space4
+
+                Repeater {
+                    model: GrowingModel { values: replies.thread.items }
+                    delegate: CommentRow {
+                        objectName: "replyRow"
+                        required property int index
+                        Layout.fillWidth: true
+                        comment: replies.thread.items[index] || ({})
+                        likeable: false
+                        threadOf: entry.modelData.id
+                        huggable: pane.canHug(comment)
+                        onHugRequested: Source.hugComment(pane.thread, comment)
+                    }
                 }
-            }
-            LinkText {
-                visible: replies.thread.more || replies.thread.pending || replies.thread.failed
-                parts: [{ text: replies.thread.failed ? "回复没取到，点此重试" : replies.thread.pending ? "正在取回回复…" : "更多回复",
-                          link: !replies.thread.pending || replies.thread.failed }]
-                font.pixelSize: Tokens.textSm
-                color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted)
-                onActivated: replies.thread.failed ? Source.retryKey(replies.thread.key) : Source.moreReplies(replies.thread)
+                LinkText {
+                    visible: replies.thread.more || replies.thread.pending || replies.thread.failed
+                    parts: [{ text: replies.thread.failed ? "回复没取到，点此重试" : replies.thread.pending ? "正在取回回复…" : "更多回复",
+                              link: !replies.thread.pending || replies.thread.failed }]
+                    font.pixelSize: Tokens.textSm
+                    color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted)
+                    onActivated: replies.thread.failed ? Source.retryKey(replies.thread.key) : Source.moreReplies(replies.thread)
+                }
             }
         }
     }

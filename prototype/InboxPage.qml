@@ -152,6 +152,7 @@ ScreenFrame {
             rightMargin: Tokens.space3
             spacing: Tokens.space1
             clip: true
+            reuseItems: true
             boundsBehavior: Flickable.StopAtBounds
             model: GrowingModel {
                 values: page.conversations.items
@@ -228,6 +229,7 @@ ScreenFrame {
                 rightMargin: Tokens.pageMargin
                 spacing: Tokens.space6
                 clip: true
+                reuseItems: true
                 boundsBehavior: Flickable.StopAtBounds
                 // 接口给的是新到旧：从下往上排，最新的贴着底部；往上滚到头接着取更早的
                 verticalLayoutDirection: ListView.BottomToTop
@@ -251,6 +253,12 @@ ScreenFrame {
 
                 delegate: RowLayout {
                     id: message
+                    ListView.onPooled: {
+                        messageText.deselect();
+                        Actions.clearFocusWithin(message);
+                        songTile.pooled = true;
+                    }
+                    ListView.onReused: songTile.pooled = false
                     required property int index
                     // 换会话时，列表重建前旧的委托还会用新列表读一次，下标可能已经越界：
                     // 给一条完整的空消息，不给 {}（各处读 fromName、message.kind 会报错）
@@ -287,6 +295,7 @@ ScreenFrame {
                         }
                         // 文字：可选中复制（私信里常有链接、口令）
                         TextEdit {
+                            id: messageText
                             Layout.fillWidth: true
                             visible: text.length > 0
                             readOnly: true
@@ -465,6 +474,7 @@ ScreenFrame {
         rightMargin: Tokens.space3
         spacing: Tokens.space6
         clip: true
+        reuseItems: true
         boundsBehavior: Flickable.StopAtBounds
         model: GrowingModel {
             values: page.notices ? page.notices.items : []
@@ -476,6 +486,7 @@ ScreenFrame {
 
         delegate: NoticeRow {
             id: notice
+            ListView.onPooled: Actions.clearFocusWithin(notice)
             required property int index
             readonly property var entry: page.notices ? page.notices.items[notice.index] || ({}) : ({})
             width: noticeList.width - noticeList.leftMargin - noticeList.rightMargin

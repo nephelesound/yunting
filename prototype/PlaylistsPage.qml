@@ -88,6 +88,8 @@ ScreenFrame {
             bottomMargin: Tokens.space6
             spacing: Tokens.space2
             clip: true
+            reuseItems: true
+            currentIndex: -1
             boundsBehavior: Flickable.StopAtBounds
             model: page.sorting ? page.owned : []
             ScrollBar.vertical: AppScrollBar {}
@@ -95,6 +97,7 @@ ScreenFrame {
 
             delegate: RowLayout {
                 id: sortRow
+                ListView.onPooled: Actions.clearFocusWithin(sortRow)
                 required property var modelData
                 required property int index
                 readonly property bool fixed: sortRow.modelData.id === page.likedId

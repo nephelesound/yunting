@@ -30,16 +30,21 @@ ScreenFrame {
     readonly property bool filterable: !page.list.paging && (page.list.tracks || []).length > 0
     readonly property var filterWords: page.filterable
         ? page.filter.toLowerCase().split(/\s+/).filter(word => word !== "") : []
-    // 这一页显示的曲目：播放、随机播放、定位都对着它，播放的就是看到的那份
-    readonly property var shownTracks: {
-        const all = page.list.tracks || [];
+    // 筛选时保留原位置，滚动到每一行时就不用再遍历整张榜单找名次。
+    readonly property var filteredIndices: {
         if (page.filterWords.length === 0)
-            return all;
-        return all.filter(t => {
+            return null;
+        const indices = [];
+        page.list.tracks.forEach((t, i) => {
             const text = [t.name, t.alias, t.artist, t.album].join("\n").toLowerCase();
-            return page.filterWords.every(word => text.includes(word));
+            if (page.filterWords.every(word => text.includes(word)))
+                indices.push(i);
         });
+        return indices;
     }
+    // 播放、随机播放、定位都对着屏幕上这份曲目。
+    readonly property var shownTracks: page.filteredIndices
+        ? page.filteredIndices.map(i => page.list.tracks[i]) : page.list.tracks || []
     findsInPage: filterField.visible && filterField.enabled
     // 排序按完整顺序提交，排序时不筛选
     onReorderingChanged: if (page.reordering) page.filter = ""
@@ -428,11 +433,10 @@ ScreenFrame {
                 }
 
                 delegate: TrackTile {
-                    id: row
                     modelData: page.shownTracks[index] || ({ id: 0, name: "", artist: "", dur: 0, fee: 0, cover: "" })
                     width: tracks.width - tracks.rightMargin
                     ranked: page.list.ranked || false
-                    rank: page.filterWords.length > 0 ? page.list.tracks.findIndex(t => t.id === modelData.id) + 1 : index + 1
+                    rank: (page.filteredIndices?.[index] ?? index) + 1
                     current: modelData.id === page.currentId
                     showReason: page.list.showReason || false
                     showAlbum: !(page.list.isAlbum || false) && page.list.showAlbum !== false
@@ -440,16 +444,6 @@ ScreenFrame {
                     menuContext: ({ playlistId: page.list.playlistId || 0 })
                     reordering: page.reordering
                     canMoveDown: index < (page.list.tracks || []).length - 1
-                    ListView.onPooled: {
-                        // 焦点可能在曲目行或行内按钮上，回收时清掉，避免按键操作另一首歌。
-                        const focused = row.Window.activeFocusItem;
-                        for (let item = focused; item; item = item.parent) {
-                            if (item === row) {
-                                focused.focus = false;
-                                break;
-                            }
-                        }
-                    }
                     onActivated: index => page.activated(index)
                     onMoveRequested: (index, delta) => page.moveTrack(index, delta)
                 }

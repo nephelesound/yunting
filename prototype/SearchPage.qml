@@ -355,6 +355,8 @@ ScreenFrame {
                     cellWidth: page.tileWidth + Tokens.space2
                     cellHeight: page.tileHeight + Tokens.space4
                     clip: true
+                    reuseItems: true
+                    currentIndex: -1
                     boundsBehavior: Flickable.StopAtBounds
                     model: page.collectionItems
                     ScrollBar.vertical: AppScrollBar {}

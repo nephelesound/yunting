@@ -9,6 +9,8 @@ import org.kde.kirigami as Kirigami
 AbstractButton {
     id: tile
 
+    GridView.onPooled: tile.focus = false
+
     property string cover
     property string title
     property string caption

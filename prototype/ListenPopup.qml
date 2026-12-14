@@ -91,6 +91,8 @@ Popup {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(count, popup.shownRows) * Tokens.trackRow
             clip: true
+            reuseItems: true
+            currentIndex: -1
             boundsBehavior: Flickable.StopAtBounds
             model: Source.friendsListening
             ScrollBar.vertical: AppScrollBar {}

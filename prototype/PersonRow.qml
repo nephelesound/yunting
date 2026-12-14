@@ -8,6 +8,14 @@ import org.kde.kirigami as Kirigami
 AbstractButton {
     id: row
 
+    property bool pooled
+    ListView.onPooled: {
+        row.pooled = true;
+        row.focus = false;
+    }
+    ListView.onReused: row.pooled = false
+    GridView.onPooled: row.focus = false
+
     property string avatar
     property string pendant       // 头像挂件
     property string vipLevel      // 会员标：svip | vip | ""
@@ -32,7 +40,7 @@ AbstractButton {
                         : row.hovered ? Tokens.tintHover : 0)
         border.width: row.visualFocus ? Tokens.lineStrong : 0
         border.color: Kirigami.Theme.highlightColor
-        Behavior on color { ColorAnimation { duration: Tokens.motionFast } }
+        Behavior on color { enabled: !row.pooled; ColorAnimation { duration: Tokens.motionFast } }
     }
 
     contentItem: RowLayout {

@@ -27,6 +27,8 @@ GridView {
     cellHeight: cellWidth - Tokens.space4 + Tokens.space2 + Tokens.height12 + Tokens.space4
     bottomMargin: Tokens.space6
     clip: true
+    reuseItems: true
+    currentIndex: -1
     boundsBehavior: Flickable.StopAtBounds
     model: grid.list ? grid.list.items : []
     ScrollBar.vertical: AppScrollBar {}
