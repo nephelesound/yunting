@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.55" date="2026-12-16">
+      <description>
+        <p>Mouse wheel scrolling keeps its momentum across consecutive steps. Cover and avatar thumbnails use less bandwidth. Large responses and playlists are processed in the background. Comments and profile lists start loading the next page before you reach the bottom.</p>
+        <p xml:lang="zh_CN">连续滚动鼠标滚轮时保留列表速度。封面和头像按屏幕缩放比例取图，较大的响应和歌单在后台处理，评论和个人中心列表在接近底部时提前加载下一页。</p>
+      </description>
+    </release>
     <release version="0.6.54" date="2026-12-16">
       <description>
         <p>Page and cover transitions now follow the display refresh cycle and run on the render thread. Changing tracks or leaving the page cancels the previous cover animation.</p>
