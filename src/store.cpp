@@ -17,6 +17,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrlQuery>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -488,6 +489,36 @@ void Store::fetch(const QString &path, const QUrlQuery &q, bool personal, NcmCli
     });
 }
 
+namespace {
+struct PlaylistTracks {
+    QHash<double, QVariantMap> tracks;
+    QList<double> ids;
+    QList<double> missing;
+    bool valid = false;
+};
+
+PlaylistTracks preparePlaylist(const QJsonObject &playlist, const QJsonArray &privileges)
+{
+    const auto parsed = sdk::parseTracks(arr(playlist, "tracks"), privileges);
+    if (!parsed) return {};
+    PlaylistTracks result;
+    result.valid = true;
+    const auto trackIds = arr(playlist, "trackIds");
+    result.tracks.reserve(parsed.value->size());
+    result.ids.reserve(trackIds.isEmpty() ? parsed.value->size() : trackIds.size());
+    for (const auto &track : *parsed.value) {
+        result.tracks.insert(double(track.id), sdk::trackToVariantMap(track));
+        if (trackIds.isEmpty()) result.ids.append(double(track.id));
+    }
+    for (const QJsonValue &v : trackIds) {
+        const double id = v.toObject().value("id").toDouble();
+        result.ids.append(id);
+        if (!result.tracks.contains(id)) result.missing.append(id);
+    }
+    return result;
+}
+} // namespace
+
 void Store::fetchPlaylistTracks(double id, bool personal, TracksCallback callback)
 {
     fetchAlways("api/v6/playlist/detail", query({{"id", num(id)}, {"n", "1000"}, {"s", "8"}}), personal,
@@ -495,26 +526,27 @@ void Store::fetchPlaylistTracks(double id, bool personal, TracksCallback callbac
         const QJsonValue code = doc.object().value("code");
         const QJsonObject playlist = body(doc).value("playlist").toObject();
         if (!ok || (!code.isUndefined() && code.toInt() != 200) || playlist.isEmpty()) return callback({}, {}, false);
-        const auto parsed = sdk::parseTracks(arr(playlist, "tracks"), arr(body(doc), "privileges"));
-        if (!parsed) return callback({}, playlist, false);
-        const QVariantList loaded = sdk::tracksToVariantList(*parsed.value);
-        QHash<double, QVariantMap> byId; byId.reserve(loaded.size());
-        for (const QVariant &v : loaded) { const QVariantMap t = v.toMap(); byId.insert(t.value("id").toDouble(), t); }
-        QList<double> ids, missing;
-        const QJsonArray trackIds = arr(playlist, "trackIds");
-        ids.reserve(trackIds.isEmpty() ? loaded.size() : trackIds.size());
-        if (!trackIds.isEmpty()) for (const QJsonValue &v : trackIds) ids.append(v.toObject().value("id").toDouble());
-        else for (const QVariant &v : loaded) ids.append(v.toMap().value("id").toDouble());
-        for (double tid : ids) if (!byId.contains(tid)) missing.append(tid);
-        const auto finish = [ids, playlist, byId, callback](const QHash<double, QVariantMap> &details, bool detailsOk) {
-            if (!detailsOk) return callback({}, playlist, false);
-            QHash<double, QVariantMap> merged = byId; merged.insert(details);
-            QVariantList ordered; ordered.reserve(ids.size());
-            for (double tid : ids) if (merged.contains(tid)) ordered.append(merged.value(tid));
-            callback(ordered, playlist, true);
-        };
-        if (missing.isEmpty()) finish({}, true);
-        else fetchSongDetails(missing, personal, finish);
+        ++m_pending;
+        const quint64 epoch = m_epoch;
+        QtConcurrent::run(preparePlaylist, playlist, arr(body(doc), "privileges")).then(this,
+            [this, epoch, playlist, personal, callback](const PlaylistTracks &result) {
+                if (epoch == m_epoch) {
+                    const auto finish = [result, playlist, callback](const QHash<double, QVariantMap> &details, bool success) {
+                        if (!success) return callback({}, playlist, false);
+                        QVariantList ordered;
+                        ordered.reserve(result.ids.size());
+                        for (double id : result.ids) {
+                            const auto it = result.tracks.constFind(id);
+                            if (it != result.tracks.cend()) ordered.append(*it);
+                            else if (details.contains(id)) ordered.append(details.value(id));
+                        }
+                        callback(ordered, playlist, true);
+                    };
+                    if (result.missing.isEmpty()) finish({}, result.valid);
+                    else fetchSongDetails(result.missing, personal, finish);
+                }
+                if (--m_pending == 0) emit settled();
+            });
     });
 }
 

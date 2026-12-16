@@ -36,12 +36,12 @@ ListView {
     }
 
     readonly property int pendantRoom: Tokens.pendantRoom
-    clip: true; cacheBuffer: 1200; reuseItems: true; currentIndex: -1; leftMargin: pane.pendantRoom
+    clip: true; cacheBuffer: Math.round(height / 2); reuseItems: true; currentIndex: -1; leftMargin: pane.pendantRoom
     spacing: Tokens.space6; topMargin: Tokens.space3; bottomMargin: Tokens.space6; boundsBehavior: Flickable.StopAtBounds
     model: rowsFeed.model; ScrollBar.vertical: AppScrollBar {}
     GrowingModel { id: rowsFeed; values: pane.rows; keyOf: c => c.id || pane.key(c) }
     WheelScroll { flickable: pane }
-    onAtYEndChanged: if (atYEnd && pane.thread && pane.active) Source.moreComments(pane.thread)
+    PageAhead { view: pane; paging: pane.latest; onRequested: Source.moreComments(pane.thread) }
 
     footer: PagingFooter { width: ListView.view.width - pane.pendantRoom - Tokens.space4; paging: pane.latest; loadingText: "正在取回更多评论…"; doneText: "没有更多评论了"; onRetryRequested: Source.moreComments(pane.thread) }
 

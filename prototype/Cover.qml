@@ -14,11 +14,11 @@ Item {
         anchors.fill: parent; radius: cover.radius; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.placeholder); visible: image.status !== Image.Ready
         Kirigami.Icon { anchors.centerIn: parent; width: cover.width < Tokens.height12 * 2 ? Tokens.iconSm : Tokens.iconLg; height: width; source: "emblem-music-symbolic"; color: Kirigami.Theme.textColor; isMask: true; opacity: Tokens.faded }
     }
-    Image { id: image; anchors.fill: parent; sourceSize.width: cover.pixelSize; sourceSize.height: cover.pixelSize; fillMode: Image.PreserveAspectCrop; asynchronous: true; visible: false; onStatusChanged: cover.watchLoading(); onSourceChanged: { cover.waited = false; cover.watchLoading(); } }
+    Image { id: image; anchors.fill: parent; sourceSize: Qt.size(cover.pixelSize, cover.pixelSize); fillMode: Image.PreserveAspectCrop; asynchronous: true; visible: false; onStatusChanged: cover.watchLoading(); onSourceChanged: { cover.waited = false; cover.watchLoading(); } }
     Kirigami.ShadowedTexture {
         objectName: "coverTexture"; anchors.fill: parent; source: image.status === Image.Ready ? image : null; radius: cover.radius; color: "transparent"
         shadow.size: cover.shadowed ? Tokens.contactShadowSize : 0; shadow.yOffset: cover.shadowed ? Tokens.contactShadowY : 0
         shadow.color: Qt.alpha("black", Tokens.contactShadowOpacity); opacity: image.status === Image.Ready ? 1 : 0
-        Behavior on opacity { enabled: cover.waited; NumberAnimation { duration: Tokens.motionBase; easing.type: Easing.BezierSpline; easing.bezierCurve: Tokens.easeOut } }
+        Behavior on opacity { enabled: cover.waited && image.status === Image.Ready; OpacityAnimator { duration: Tokens.motionBase; easing.type: Easing.BezierSpline; easing.bezierCurve: Tokens.easeOut } }
     }
 }

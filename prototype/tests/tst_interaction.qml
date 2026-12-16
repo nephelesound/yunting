@@ -34,6 +34,18 @@ Item {
         ListView { id: paged; property var items: []; width: 300; height: 200; model: pagedFeed.model; GrowingModel { id: pagedFeed; values: paged.items } delegate: Text { required property int index; width: 300; height: 20; text: (paged.items[index] || { name: "" }).name } }
     }
 
+    Component {
+        id: scrollComponent
+        Flickable {
+            id: view
+            width: 300; height: 200; contentHeight: 1600; topMargin: 10; bottomMargin: 20
+            property var paging: null
+            property int requests: 0
+            WheelScroll { flickable: view; verticalStepSize: 60 }
+            PageAhead { view: view; paging: view.paging; onRequested: view.requests++ }
+        }
+    }
+
     QtObject {
         id: fakeLayerShell; property var margins: null; property int anchors: 0; property bool relativeDrag: false; signal relativeMotion(real dx, real dy)
         function makeOverlay(w, a, m, k, s) {}
@@ -211,6 +223,27 @@ Item {
             const people = Source.people("userFolloweds", 4242);
             verify(people.restricted === true && !people.pending && !people.failed); compare(people.restrictedMessage, "用户隐私无权限查看");
         }
+        function test_profileUpdateKeepsPlaylistScrollPosition() {
+            const cards = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, name: "歌单" + i, cover: "", count: 1 }));
+            const user = Object.assign(Source.emptyUser(42, false), { name: "用户", playlists: cards });
+            withSnapshot({ user: { "42": user } }, null, () => {
+                const page = createTemporaryObject(Qt.createComponent("../UserPage.qml"), root, { userId: 42, width: root.width, height: root.height });
+                const grid = page.scroller;
+                tryVerify(() => grid.contentHeight > 1500);
+                grid.contentY = 700; grid.forceLayout();
+                const index = grid.indexAt(5, grid.contentY + 10);
+                const tile = grid.itemAtIndex(index);
+                verify(tile !== null);
+                const updated = cards.slice();
+                updated[index] = Object.assign({}, updated[index], { name: "新标题" });
+                withSnapshot({ user: { "42": Object.assign({}, user, { playlists: updated }) } }, null, () => {
+                    grid.forceLayout();
+                    compare(grid.contentY, 700);
+                    compare(grid.itemAtIndex(index), tile);
+                    compare(tile.title, "新标题");
+                });
+            });
+        }
         function test_userPageShowsPrivacyInline() {
             Source.markRequestRestricted("userFolloweds:4242", "用户隐私无权限查看");
             const page = createTemporaryObject(Qt.createComponent("../UserPage.qml"), root, { userId: 4242, width: root.width, height: root.height });
@@ -221,6 +254,34 @@ Item {
             const saved = Source.live, calls = []; Source.live = { request: key => calls.push(key) };
             Source.user(0); Source.artist(0); Source.album(0); Source.mv(0); Source.list("playlist:0");
             Source.live = saved; compare(calls.length, 0);
+        }
+        function test_wheelAccumulatesDetentsAndRespectsExternalNavigation() {
+            const view = createTemporaryObject(scrollComponent, root, { contentY: 200 });
+            function turn(delta) { mouseWheel(view, 100, 100, 0, delta); }
+            turn(-120); turn(-120); turn(-60);
+            tryCompare(view, "contentY", 350);
+            turn(120); tryCompare(view, "contentY", 290);
+            turn(-120); view.contentY = 600;
+            wait(300); compare(view.contentY, 600);
+            turn(-2400); tryCompare(view, "contentY", 1420);
+            turn(3600); tryCompare(view, "contentY", -10);
+        }
+        function test_prefetchOncePerCursorBeforeBottom() {
+            const first = { key: "userEvents:42", items: [{ id: 1 }], next: 1, more: true };
+            const view = createTemporaryObject(scrollComponent, root, { paging: first });
+            wait(30); compare(view.requests, 0);
+            view.contentY = 1250; verify(!view.atYEnd);
+            tryCompare(view, "requests", 1);
+            view.contentY = 400; view.contentY = 1300;
+            wait(30); compare(view.requests, 1);
+            view.visible = false;
+            view.paging = Object.assign({}, first, { next: 2 });
+            wait(30); compare(view.requests, 1);
+            view.visible = true; tryCompare(view, "requests", 2);
+            view.paging = Object.assign({}, first, { next: 3, moreFailed: true });
+            wait(30); compare(view.requests, 2);
+            view.paging = Object.assign({}, first, { next: 4, more: false });
+            wait(30); compare(view.requests, 2);
         }
         function test_pagedListsAskForFirstThenNextPage() {
             const saved = Source.live, calls = [];
@@ -292,6 +353,15 @@ Item {
             page.filter = "江南"; compare(field.text, "江南"); const row = findChild(page, "trackList").itemAtIndex(0);
             verify(row.modelData.id === 900003 && row.rank === 3 && page.findsInPage);
             page.reordering = true; verify(page.shownTracks.length === 3 && !page.findsInPage && field.opacity < 1);
+        }
+        function test_thumbnailsRespectSourceAndCacheSize() {
+            const cdn = "https://p1.music.126.net/path/cover.jpg?param=";
+            compare(Source.thumbnail(cdn + "300y300", 48), Source.thumbnail(cdn + "300y300", 56));
+            compare(Source.thumbnail(cdn + "300y300", 96), cdn + "96y96");
+            compare(Source.thumbnail(cdn + "120y120", 180), cdn + "120y120");
+            for (const url of ["file:///tmp/cover.png", cdn + "300y300&signature=test", cdn + "300y200",
+                               "https://example.com/cover.jpg?param=300y300"])
+                compare(Source.thumbnail(url, 48), url);
         }
         function test_cachedCoverAppearsWithoutFade() {
             const props = { width: 96, height: 96, pixelSize: 96, source: Qt.resolvedUrl("../../data/io.github.nephelesound.Yunting.svg") };

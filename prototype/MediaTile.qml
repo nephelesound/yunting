@@ -33,7 +33,12 @@ AbstractButton {
         Item {
             Layout.preferredWidth: tile.size; Layout.preferredHeight: tile.size
             readonly property bool emblem: tile.cover.length === 0 && (tile.locked || tile.symbol.length > 0)
-            Cover { anchors.fill: parent; anchors.margins: tile.inset; visible: !parent.emblem; source: tile.cover; pixelSize: 400; radius: tile.corner }
+            Cover {
+                anchors.fill: parent; anchors.margins: tile.inset; visible: !parent.emblem; radius: tile.corner
+                // 同一屏幕用固定缩略图规格，避免布局和挂件改变尺寸时取消并重发请求。
+                pixelSize: Math.min(400, Math.ceil(192 * Screen.devicePixelRatio))
+                source: Source.thumbnail(tile.cover, pixelSize)
+            }
             Rectangle {
                 anchors.fill: parent; visible: parent.emblem; radius: tile.corner
                 color: Qt.alpha(Kirigami.Theme.highlightColor, tile.hovered ? Tokens.tonalHover : Tokens.tonal)

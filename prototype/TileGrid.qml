@@ -20,11 +20,11 @@ GridView {
     readonly property int columns: Math.max(1, Math.floor((usable + Tokens.space4) / (Tokens.tileLg + Tokens.space4)))
     cellWidth: (usable + Tokens.space4) / columns
     cellHeight: cellWidth - Tokens.space4 + Tokens.space2 + Tokens.height12 + Tokens.space4
-    bottomMargin: Tokens.space6; clip: true; cacheBuffer: 960; reuseItems: true; currentIndex: -1
+    bottomMargin: Tokens.space6; clip: true; cacheBuffer: Math.ceil(2 * cellHeight); reuseItems: true; currentIndex: -1
     boundsBehavior: Flickable.StopAtBounds; model: grid.list ? grid.list.items : []
     ScrollBar.vertical: AppScrollBar {}
     WheelScroll { flickable: grid }
-    onAtYEndChanged: if (atYEnd && grid.list && grid.count > 0) Source.morePaged(grid.list)
+    PageAhead { view: grid; paging: grid.list; onRequested: Source.morePaged(grid.list) }
 
     delegate: MediaTile {
         required property var modelData

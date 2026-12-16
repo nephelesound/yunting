@@ -15,7 +15,7 @@ Item {
         return avatar.pendant + (avatar.pendant.indexOf("?") >= 0 ? "&" : "?") + "_retry=" + avatar.pendantRetry;
     }
     onPendantChanged: { avatar.pendantRetry = 0; pendantRetryTimer.stop(); }
-    property int decodeSize: 2 * Math.max(avatar.width, avatar.height)
+    property int decodeSize: Math.ceil(Math.max(avatar.width, avatar.height) * Screen.devicePixelRatio)
     readonly property bool hasImage: image.status === Image.Ready
     Accessible.role: Accessible.Graphic; Accessible.name: avatar.name
 
@@ -26,14 +26,19 @@ Item {
             source: "avatar-default-symbolic"; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted); isMask: true
         }
     }
-    Kirigami.ShadowedImage {
-        id: image; anchors.fill: parent; visible: avatar.hasImage; radius: width / 2; source: avatar.source
-        sourceSize.width: avatar.decodeSize; sourceSize.height: avatar.decodeSize; fillMode: Image.PreserveAspectCrop; asynchronous: true
+    Image {
+        id: image; anchors.fill: parent; visible: false; asynchronous: true
+        source: Source.thumbnail(avatar.source, avatar.decodeSize)
+        sourceSize: Qt.size(avatar.decodeSize, avatar.decodeSize); fillMode: Image.PreserveAspectCrop
+    }
+    Kirigami.ShadowedTexture {
+        anchors.fill: parent; radius: width / 2; color: "transparent"
+        source: avatar.hasImage ? image : null; visible: avatar.hasImage
     }
     Image {
         id: pendantImage; objectName: "pendant"; anchors.centerIn: parent; width: 1.5 * avatar.width; height: width
         visible: avatar.pendant.length > 0 && avatar.width >= avatar.pendantMinSize && status === Image.Ready
-        source: avatar.pendantSource; sourceSize.width: 2 * width; sourceSize.height: 2 * height
+        source: avatar.pendantSource; sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
         fillMode: Image.PreserveAspectFit; asynchronous: true
         onStatusChanged: if (status === Image.Error && avatar.pendantRetry < 2) pendantRetryTimer.restart()
     }

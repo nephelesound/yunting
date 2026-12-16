@@ -136,11 +136,11 @@ ScreenFrame {
             ListView {
                 id: tracks; objectName: "trackList"; visible: page.pane === "tracks" || page.commentThread === null
                 Layout.fillWidth: true; Layout.fillHeight: true; rightMargin: Tokens.pageMargin; bottomMargin: Tokens.space6
-                spacing: Tokens.space2; clip: true; cacheBuffer: 960; reuseItems: true; boundsBehavior: Flickable.StopAtBounds
+                spacing: Tokens.space2; clip: true; cacheBuffer: 6 * (Tokens.trackRow + spacing); reuseItems: true; boundsBehavior: Flickable.StopAtBounds
                 model: page._liveTracks ? page._liveTracks : (page.filterWords.length > 0 ? page.shownTracks.length : fullList.model)
                 GrowingModel { id: fullList; values: page._liveTracks ? [] : page.list.tracks }
                 currentIndex: -1; ScrollBar.vertical: AppScrollBar {} WheelScroll { flickable: tracks }
-                onAtYEndChanged: if (atYEnd && page.list.paging && count > 0) Source.morePaged(page.list.paging)
+                PageAhead { view: tracks; paging: page.list.paging || null; onRequested: Source.morePaged(page.list.paging) }
                 footer: PagingFooter { width: tracks.width - tracks.rightMargin; paging: page.list.paging ? { items: page.list.tracks, more: page.list.paging.more, loading: false, failed: page.list.paging.moreFailed } : null; doneText: "没有更早的了"; onRetryRequested: Source.morePaged(page.list.paging) }
                 LocateCurrent { parent: tracks; view: tracks; index: page.currentId > 0 ? (page._liveTracks ? page._liveTracks.rowOfId(page.currentId) : page.shownTracks.findIndex(t => t.id === page.currentId)) : -1 }
                 delegate: TrackTile {

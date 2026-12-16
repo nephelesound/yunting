@@ -8,6 +8,7 @@
 #include <QPointer>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 
 using namespace ncm::test;
 
@@ -52,6 +53,26 @@ private slots:
         req(anon); QVERIFY(anon.flushCredentials(3000) && !QFile::exists(store));
         NcmClient norm; QTRY_VERIFY(norm.isReady()); req(norm); QVERIFY(norm.flushCredentials(3000) && QFile::exists(store));
     }
+    void largePostCompletesOnClientThread()
+    {
+        ScriptedApi api;
+        QVERIFY(api.listen(QHostAddress::LocalHost));
+        api.hold = true;
+        NcmClient client(nullptr, false);
+        client.setApiBase(api.baseUrl());
+        Outcome outcome;
+        const QString payload(128 * 1024, u'x');
+        client.queryWeapi("user/playlist", {}, false, [&](const NcmClient::Response &response) {
+            QCOMPARE(QThread::currentThread(), client.thread());
+            QCOMPARE(response.doc.object().value("value").toString(), payload);
+            outcome.record(response.ok, response.networkFailure);
+        });
+        QVERIFY(waitUntil([&] { return !api.held.isNull(); }));
+        QVERIFY(api.release(compactJson(QJsonObject{{"code", 200}, {"value", payload}})));
+        QVERIFY(wait(outcome));
+        QVERIFY(outcome.ok && !outcome.networkFailure);
+    }
+
     void lateSetCookieAfterLogoutIsIgnored()
     {
         ScriptedApi api; QVERIFY(api.listen(QHostAddress::LocalHost)); api.hold = true;

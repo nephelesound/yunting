@@ -48,7 +48,11 @@ AbstractButton {
             Kirigami.Icon { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; visible: tile.current; width: Tokens.iconSm; height: Tokens.iconSm; source: "media-playback-start"; color: Kirigami.Theme.highlightColor; isMask: true }
         }
 
-        Cover { Layout.preferredWidth: Tokens.trackRow; Layout.preferredHeight: Tokens.trackRow; source: tile.modelData.cover; pixelSize: 96 }
+        Cover {
+            Layout.preferredWidth: Tokens.trackRow; Layout.preferredHeight: Tokens.trackRow
+            pixelSize: Math.ceil(Tokens.trackRow * Screen.devicePixelRatio)
+            source: tile.pooled ? "" : Source.thumbnail(tile.modelData.cover, pixelSize)
+        }
 
         ColumnLayout {
             Layout.fillWidth: true; Layout.preferredWidth: 0; spacing: 0

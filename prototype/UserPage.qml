@@ -127,9 +127,12 @@ ScreenFrame {
                 readonly property int usable: width - Tokens.pageMargin
                 readonly property int columns: Math.max(1, Math.floor((usable + Tokens.space4) / (Tokens.tileLg + Tokens.space4)))
                 cellWidth: (usable + Tokens.space4) / columns; cellHeight: cellWidth - Tokens.space4 + Tokens.space2 + Tokens.height12 + Tokens.space4
-                bottomMargin: Tokens.space6; model: page.user.playlists || []
+                readonly property var cards: page.user.playlists || []
+                bottomMargin: Tokens.space6; cacheBuffer: Math.ceil(2 * cellHeight); model: playlists.cards.length
                 delegate: MediaTile {
-                    required property var modelData; width: playlists.cellWidth - Tokens.space4; title: modelData.name
+                    required property int index
+                    readonly property var modelData: playlists.cards[index] || ({ id: 0, name: "", cover: "", count: 0 })
+                    width: playlists.cellWidth - Tokens.space4; title: modelData.name
                     caption: modelData.count > 0 ? modelData.count + " 首" : "空歌单"; cover: modelData.cover; onClicked: Actions.openPlaylist(modelData.id)
                 }
                 PaneMessage {
@@ -141,9 +144,9 @@ ScreenFrame {
 
             AppListView {
                 id: eventList; visible: page.pane === "events"; Layout.fillWidth: true; Layout.fillHeight: true
-                rightMargin: Tokens.pageMargin; bottomMargin: Tokens.space6; spacing: Tokens.space6; cacheBuffer: 1200; model: eventsFeed.model
+                rightMargin: Tokens.pageMargin; bottomMargin: Tokens.space6; spacing: Tokens.space6; cacheBuffer: Math.round(height / 2); model: eventsFeed.model
                 GrowingModel { id: eventsFeed; values: page.events ? page.events.items : []; keyOf: e => e.id }
-                onAtYEndChanged: if (atYEnd && page.events && count > 0) Source.morePaged(page.events)
+                PageAhead { view: eventList; paging: page.events; onRequested: Source.morePaged(page.events) }
 
                 delegate: ColumnLayout {
                     id: event
@@ -225,15 +228,17 @@ ScreenFrame {
                     Layout.fillWidth: true; Layout.fillHeight: true; Layout.leftMargin: -Tokens.pendantRoom; leftMargin: Tokens.pendantRoom
                     readonly property int usable: width - Tokens.pendantRoom - Tokens.pageMargin
                     readonly property int columns: Math.max(1, Math.floor((usable + Tokens.space4) / (Tokens.measureMax + Tokens.space4)))
-                    cellWidth: (usable + Tokens.space4) / columns; cellHeight: Tokens.trackRow + Tokens.space2; bottomMargin: Tokens.space6; model: people.list.items
-                    onAtYEndChanged: if (atYEnd && visible) Source.morePeople(people.modelData.kind, people.list)
+                    cellWidth: (usable + Tokens.space4) / columns; cellHeight: Tokens.trackRow + Tokens.space2; bottomMargin: Tokens.space6; cacheBuffer: Math.ceil(6 * cellHeight); model: peopleFeed.model
+                    GrowingModel { id: peopleFeed; values: people.list.items }
+                    PageAhead { view: people; paging: people.list; onRequested: Source.morePeople(people.modelData.kind, people.list) }
                     footer: LinkText {
                         visible: people.list.moreFailed === true; height: visible ? Tokens.height10 : 0; verticalAlignment: Text.AlignVCenter
                         parts: [{ text: "后面的没取到，点此重试", link: true }]; font.pixelSize: Tokens.textSm; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted)
                         onActivated: Source.morePeople(people.modelData.kind, people.list)
                     }
                     delegate: PersonRow {
-                        required property var modelData; width: people.cellWidth - Tokens.space4; avatar: modelData.avatar; pendant: modelData.avatarPendant || ""
+                        required property int index; readonly property var modelData: people.list.items[index] || ({ id: 0, avatar: "", name: "", signature: "" })
+                        width: people.cellWidth - Tokens.space4; avatar: modelData.avatar; pendant: modelData.avatarPendant || ""
                         vipLevel: modelData.vipLevel || ""; name: modelData.name; detail: modelData.signature
                         tags: modelData.mutual ? [{ text: "互相关注", muted: true }] : []; onClicked: Actions.openUser(modelData.id)
                     }

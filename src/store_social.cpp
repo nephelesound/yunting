@@ -19,6 +19,7 @@
 #include <QJsonObject>
 #include <QUrl>
 #include <QUrlQuery>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 #include <memory>
 
@@ -251,17 +252,25 @@ void Store::requestUser(const QString &key, double uid)
             finish();
         });
         m_client->queryWeapi(QStringLiteral("user/playlist"), {{"uid", num(uid)}, {"limit", QStringLiteral("1000")}, {"offset", QStringLiteral("0")}, {"includeVideo", true}},
-                             true, [state, finish, uid](const QJsonDocument &doc, bool ok) {
+                             true, [this, state, finish, uid](const QJsonDocument &doc, bool ok) {
             const QJsonObject root = body(doc);
             if (const QString privacy = Store::privacyMessage(root); !privacy.isEmpty()) { state->restricted = privacy; return finish(); }
-            if (ok && root.value("code").toInt() == 200)
-                for (const QJsonValue &v : arr(root, "playlist"))
+            if (!ok || root.value("code").toInt() != 200) return finish();
+            QtConcurrent::run([rows = arr(root, "playlist"), uid] {
+                QVariantList cards;
+                cards.reserve(rows.size());
+                for (const QJsonValue &v : rows) {
                     if (const auto parsedCard = sdk::parsePlaylistCard(v.toObject(), "coverImgUrl")) {
                         QVariantMap card = sdk::playlistCardToVariantMap(*parsedCard.value);
                         card.insert("owned", double(parsedCard.value->creatorId) == uid);
-                        state->playlists.append(card);
+                        cards.append(card);
                     }
-            finish();
+                }
+                return cards;
+            }).then(this, [state, finish](const QVariantList &cards) {
+                state->playlists = cards;
+                finish();
+            });
         });
     }, [this, slot, token, uid](const QVariant &user) {
         if (!m_requests.current(slot, token)) return;

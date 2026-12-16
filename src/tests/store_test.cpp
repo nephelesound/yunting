@@ -1162,6 +1162,22 @@ private slots:
                 && m_store->sessionExpired() == expectExpired && m_store->online() == expectOnline);
     }
 
+    void largePlaylistPublishedInRequestedOrderBeforeSettled()
+    {
+        QJsonArray tracks, ids;
+        for (int i = 1; i <= 1000; ++i) {
+            tracks.append(trackJson(i));
+            ids.append(QJsonObject{{"id", 1001 - i}});
+        }
+        serveRoutes({{"/api/v6/playlist/detail", json({{"code", 200}, {"playlist", playlistJson(602, "P", tracks, ids)}})}});
+        QSignalSpy settled(m_store, &Store::settled);
+        m_store->request(QStringLiteral("playlist:602"));
+        QVERIFY(settled.wait());
+        const QVariantList ordered = playlistDetail("602").value("tracks").toList();
+        QCOMPARE(ordered.size(), 1000);
+        for (int i = 0; i < ordered.size(); ++i) QCOMPARE(ordered.at(i).toMap().value("id").toInt(), 1000 - i);
+    }
+
     void playlistTracksUseParallelPrivileges()
     {
         serveRoutes({

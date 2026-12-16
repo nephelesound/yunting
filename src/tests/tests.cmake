@@ -12,7 +12,7 @@ add_library(yunting_sdk_transport STATIC
     crypto.h crypto.cpp perf.h perf.cpp)
 target_include_directories(yunting_sdk_transport PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(yunting_sdk_transport PRIVATE -Wall -Wextra)
-target_link_libraries(yunting_sdk_transport PUBLIC Qt6::Core Qt6::Network Qt6Keychain::Qt6Keychain OpenSSL::Crypto)
+target_link_libraries(yunting_sdk_transport PUBLIC Qt6::Concurrent Qt6::Core Qt6::Network Qt6Keychain::Qt6Keychain OpenSSL::Crypto)
 
 function(yunting_add_sdk_test name)
     qt_add_executable(${name} tests/${name}_test.cpp ${ARGN})
@@ -75,7 +75,7 @@ qt_add_executable(audioengine_test tests/audioengine_test.cpp audioengine.h audi
     sdk/user_vip.h sdk/user_vip.cpp)
 target_include_directories(audioengine_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(audioengine_test PRIVATE -Wall -Wextra)
-target_link_libraries(audioengine_test PRIVATE Qt6::Core Qt6::Test Qt6::Network MpvQt::MpvQt Qt6Keychain::Qt6Keychain OpenSSL::Crypto)
+target_link_libraries(audioengine_test PRIVATE Qt6::Concurrent Qt6::Core Qt6::Test Qt6::Network MpvQt::MpvQt Qt6Keychain::Qt6Keychain OpenSSL::Crypto)
 add_test(NAME audioengine COMMAND audioengine_test)
 
 # 系统睡眠：时钟换成可控的计数，logind 信号直接调槽
@@ -126,7 +126,7 @@ qt_add_executable(audioengine_seek_test tests/audioengine_seek_test.cpp
     sdk/user_vip.h sdk/user_vip.cpp)
 target_include_directories(audioengine_seek_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(audioengine_seek_test PRIVATE -Wall -Wextra)
-target_link_libraries(audioengine_seek_test PRIVATE Qt6::Core Qt6::Test Qt6::Network MpvQt::MpvQt Qt6Keychain::Qt6Keychain OpenSSL::Crypto)
+target_link_libraries(audioengine_seek_test PRIVATE Qt6::Concurrent Qt6::Core Qt6::Test Qt6::Network MpvQt::MpvQt Qt6Keychain::Qt6Keychain OpenSSL::Crypto)
 add_test(NAME audioengine_seek COMMAND audioengine_seek_test)
 
 # SDK typed parser/service tests; the function owns transport and link flags.

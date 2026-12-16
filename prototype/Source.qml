@@ -509,6 +509,15 @@ QtObject {
     function lyricsEntry(trackId) { return (source.d.lyrics || {})[String(trackId)] || null; }
 
     function sized(url, px) { return url ? url.replace(/\?param=\d+y\d+$/, "?param=" + px + "y" + px) : ""; }
+    function thumbnail(url, pixels) {
+        if (!url || pixels <= 0) return "";
+        // 只缩小已有的网易云方形缩略图，尺寸分档让相近的控件共用缓存。
+        const match = /^https?:\/\/[\w-]+\.music\.126\.net\/[^?#]+\?param=(\d+)y\1$/.exec(url);
+        if (!match) return url;
+        for (const size of [64, 96, 120, 192, 256, 300, 400])
+            if (pixels <= size) return size < Number(match[1]) ? source.sized(url, size) : url;
+        return url;
+    }
     function quoted(name) { return "「" + name + "」"; }
     function shareUrl(kind, id) { return ["song", "playlist", "album", "artist", "mv"].indexOf(kind) >= 0 ? "https://music.163.com/" + kind + "?id=" + id : ""; }
     function firstCover(tracks) { return tracks.length > 0 ? tracks[0].cover : ""; }

@@ -12,7 +12,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QJsonParseError>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QLoggingCategory>
 #include <QNetworkAccessManager>
 #include <QNetworkCookie>
@@ -65,29 +65,31 @@ QNetworkRequest makeNcmRequest(const QUrl &url, const QString &cookie = {}, bool
     return req;
 }
 
-NcmClient::Response decodeReply(QNetworkReply &reply, bool networkFailure, const char *verb,
-                                const QString &path, qint64 elapsedMs, bool allowQrCodes)
+void decodeReply(QNetworkReply *reply, bool networkFailure, const char *verb, const QString &path,
+                 qint64 elapsedMs, bool allowQrCodes, NcmClient::ResponseCallback deliver)
 {
-    NcmClient::Response r;
-    r.networkFailure = networkFailure; r.httpStatus = reply.attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    const QByteArray raw = reply.readAll();
-    QJsonParseError err; r.doc = QJsonDocument::fromJson(raw, &err);
-    r.parsed = err.error == QJsonParseError::NoError; r.ok = r.parsed && r.httpStatus > 0 && r.httpStatus < 400;
-
-    if (reply.error() != QNetworkReply::NoError) qWarning() << verb << "failed:" << reply.error() << reply.url().toString(QUrl::RemoveQuery);
-    else if (!r.parsed) qWarning() << "bad JSON from" << reply.url().toString(QUrl::RemoveQuery) << raw.left(200);
-    else if (r.doc.isObject()) {
-        const QJsonObject o = r.doc.object(); const int code = o.value("code").toInt(200);
-        if (allowQrCodes && path == QLatin1String("api/login/qrcode/client/login"))
-            qCDebug(lcNet).noquote() << "QR poll path=" << path << "code=" << code << "status=" << r.httpStatus;
-        else if (o.contains(QStringLiteral("code")) && code != 200)
-            qCWarning(lcNet).noquote() << verb << "rejected path=" << path << "code=" << code
-                                       << "message=" << o.value("message").toString(o.value("msg").toString()) << "status=" << r.httpStatus;
-    }
-    if (elapsedMs >= 0)
-        qCDebug(lcPerf).nospace() << "http method=" << verb << " path=" << path
-                                  << " status=" << r.httpStatus << " ms=" << elapsedMs << " network=" << r.networkFailure;
-    return r;
+    const QByteArray raw = reply->readAll();
+    auto finish = [=](const QJsonDocument &doc) {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const NcmClient::Response r{doc, !doc.isNull(), !doc.isNull() && status > 0 && status < 400, networkFailure, status};
+        if (reply->error() != QNetworkReply::NoError) qWarning() << verb << "failed:" << reply->error() << reply->url().toString(QUrl::RemoveQuery);
+        else if (!r.parsed) qWarning() << "bad JSON from" << reply->url().toString(QUrl::RemoveQuery) << raw.left(200);
+        else if (r.doc.isObject()) {
+            const QJsonObject o = r.doc.object(); const int code = o.value("code").toInt(200);
+            if (allowQrCodes && path == QLatin1String("api/login/qrcode/client/login"))
+                qCDebug(lcNet).noquote() << "QR poll path=" << path << "code=" << code << "status=" << r.httpStatus;
+            else if (o.contains(QStringLiteral("code")) && code != 200)
+                qCWarning(lcNet).noquote() << verb << "rejected path=" << path << "code=" << code
+                                           << "message=" << o.value("message").toString(o.value("msg").toString()) << "status=" << r.httpStatus;
+        }
+        if (elapsedMs >= 0)
+            qCDebug(lcPerf).nospace() << "http method=" << verb << " path=" << path
+                                      << " status=" << r.httpStatus << " ms=" << elapsedMs << " network=" << r.networkFailure;
+        deliver(r);
+    };
+    if (raw.size() < 64 * 1024) return finish(QJsonDocument::fromJson(raw));
+    QtConcurrent::run([raw] { return QJsonDocument::fromJson(raw); }).then(reply, std::move(finish));
 }
 
 bool retryable(const NcmClient::Response &r)
@@ -203,17 +205,18 @@ void NcmClient::postRaw(const QUrl &url, const QByteArray &body, const QString &
     const quint64 authGeneration = m_authGeneration;
     QNetworkReply *reply = m_nam->post(req, body);
     connect(reply, &QNetworkReply::finished, this, [=, this] {
-        reply->deleteLater();
-        const Response response = decodeReply(*reply, isNetworkError(*reply), "POST", url.path(), timer.elapsed(), false);
-        if (read && attempt < MaxRetries && callbackContextAlive() && retryable(response)) {
-            QTimer::singleShot(RetryDelaysMs[attempt], this, [=, this] {
-                if (callbackContextAlive()) postRaw(url, body, cookie, callback, keepCookies, true, attempt + 1);
-            });
-            return;
-        }
-        if (keepCookies) keepSetCookies(reply, authGeneration);
-        emit requestFinished(response.ok, response.networkFailure);
-        if (callback && callbackContextAlive()) callback(response);
+        decodeReply(reply, isNetworkError(*reply), "POST", url.path(), timer.elapsed(), false,
+                    [=, this](const Response &response) {
+            if (read && attempt < MaxRetries && callbackContextAlive() && retryable(response)) {
+                QTimer::singleShot(RetryDelaysMs[attempt], this, [=, this] {
+                    if (callbackContextAlive()) postRaw(url, body, cookie, callback, keepCookies, true, attempt + 1);
+                });
+                return;
+            }
+            if (keepCookies) keepSetCookies(reply, authGeneration);
+            emit requestFinished(response.ok, response.networkFailure);
+            if (callback && callbackContextAlive()) callback(response);
+        });
     });
 }
 
@@ -343,16 +346,17 @@ void NcmClient::startGet(const QString &path, const QUrlQuery &query, bool perso
     const quint64 authGeneration = m_authGeneration;
     QNetworkReply *reply = m_nam->get(req);
     connect(reply, &QNetworkReply::finished, this, [=, this] {
-        reply->deleteLater();
-        const Response r = decodeReply(*reply, isNetworkError(*reply), "GET", path, -1, true);
-        if (attempt < MaxRetries && callbackContextAlive() && retryable(r)) {
-            QTimer::singleShot(RetryDelaysMs[attempt], this, [=, this] {
-                if (callbackContextAlive()) startGet(path, query, personal, attempt + 1, true, cb, credentials);
-            });
-            return;
-        }
-        if (credentials.isEmpty()) keepSetCookies(reply, authGeneration);
-        emit requestFinished(r.ok, r.networkFailure);
-        if (cb && callbackContextAlive()) cb(r.doc, r.ok);
+        decodeReply(reply, isNetworkError(*reply), "GET", path, -1, true,
+                    [=, this](const Response &r) {
+            if (attempt < MaxRetries && callbackContextAlive() && retryable(r)) {
+                QTimer::singleShot(RetryDelaysMs[attempt], this, [=, this] {
+                    if (callbackContextAlive()) startGet(path, query, personal, attempt + 1, true, cb, credentials);
+                });
+                return;
+            }
+            if (credentials.isEmpty()) keepSetCookies(reply, authGeneration);
+            emit requestFinished(r.ok, r.networkFailure);
+            if (cb && callbackContextAlive()) cb(r.doc, r.ok);
+        });
     });
 }
