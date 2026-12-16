@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.56" date="2026-12-16">
+      <description>
+        <p>Song and playlist comments now load the next page earlier and append new rows without refreshing existing ones. Menus and voice controls load on demand.</p>
+        <p xml:lang="zh_CN">歌曲和歌单评论提前加载下一页，追加新评论时保留已有评论行。菜单和语音控件按需创建。</p>
+      </description>
+    </release>
     <release version="0.6.55" date="2026-12-16">
       <description>
         <p>Mouse wheel scrolling keeps its momentum across consecutive steps. Cover and avatar thumbnails use less bandwidth. Large responses and playlists are processed in the background. Comments and profile lists start loading the next page before you reach the bottom.</p>
