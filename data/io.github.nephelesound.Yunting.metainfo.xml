@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.53" date="2026-12-16">
+      <description>
+        <p>Smoother playlist scrolling, lyric highlighting and track changes. The player now shares lyric timing across windows, updates queues and listening history incrementally, and writes the query cache in the background.</p>
+        <p xml:lang="zh_CN">歌单滚动、逐字歌词和切歌更流畅。各窗口共用歌词时间轴，队列和听歌记录按变化更新，缓存写入移到后台。</p>
+      </description>
+    </release>
     <release version="0.6.52" date="2026-12-14">
       <description>
         <p>Fixed listen rank and follow page parsers treating missing optional list fields as parse errors under hardened C++ standard library assertions.</p>
