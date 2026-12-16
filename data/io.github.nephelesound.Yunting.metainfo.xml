@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.54" date="2026-12-16">
+      <description>
+        <p>Page and cover transitions now follow the display refresh cycle and run on the render thread. Changing tracks or leaving the page cancels the previous cover animation.</p>
+        <p xml:lang="zh_CN">页面和封面转场跟随屏幕刷新，在渲染线程上运行。返回或切歌时取消旧封面的动画。</p>
+      </description>
+    </release>
     <release version="0.6.53" date="2026-12-16">
       <description>
         <p>Smoother playlist scrolling, lyric highlighting and track changes. The player now shares lyric timing across windows, updates queues and listening history incrementally, and writes the query cache in the background.</p>
