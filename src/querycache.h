@@ -6,10 +6,12 @@
 //   - 落盘用 SQLite，一行一个 key：启动不解析整库，内存未命中时只读那一行，
 //     写入只改脏行；值总量超过上限时按 last_used 逐出最久未用的行
 // 只管「何时取、取到放哪」，不知道接口长什么样：取数函数由调用方给。
+#include <QFutureWatcher>
 #include <QHash>
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QVariant>
 #include <functional>
 #include <optional>
@@ -59,7 +61,12 @@ private:
         QVariant value;
         qint64 fetchedAt = 0;   // UTC 秒
         qint64 lastUsed = 0;
-        qint64 diskBytes = -1;
+    };
+    struct Batch {
+        QHash<QString, Entry> values;
+        QHash<QString, qint64> touches;
+        bool empty() const { return values.isEmpty() && touches.isEmpty(); }
+        std::optional<QStringList> write(QSqlDatabase &db) const;
     };
     static qint64 freshFor(const QString &key);   // 秒；<0 = 永不过期
     static bool persistent(const QString &key);
@@ -73,8 +80,8 @@ private:
     bool openDatabase();
     void removeLegacyFile();
     void scheduleFlush();
-    void flush();
-    void evict(QSqlDatabase &db);
+    Batch takeBatch();
+    void finishWrite();
 
     QString m_diskPath;
     QString m_connection;   // 空 = 库打不开，只做内存缓存
@@ -82,7 +89,8 @@ private:
     QHash<QString, QList<Deliver>> m_waiting;   // 在途 key → 等结果的人
     QSet<QString> m_dirty;     // 值变了、待写回的行
     QSet<QString> m_touched;   // 只有 lastUsed 变了、待写回的行
-    qint64 m_bytes = -1;       // 库里值的总字节数；-1 = 还没算过
+    Batch m_writing;
+    QFutureWatcher<std::optional<QStringList>> m_writer;
     bool m_flushScheduled = false;
     quint64 m_generation = 0;   // clear() 之后，旧请求的回包不再写回
 };

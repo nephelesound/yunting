@@ -13,6 +13,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <QUuid>
+#include <QtConcurrent/QtConcurrentRun>
 
 namespace {
 constexpr qint64 kDay = 24 * 60 * 60, kValueLimit = 50 * 1024 * 1024, kTouchResolution = 60;
@@ -41,13 +42,18 @@ QueryCache::QueryCache(const QString &diskPath, QObject *parent)
 {
     removeLegacyFile();
     openDatabase();
+    connect(&m_writer, &QFutureWatcherBase::finished, this, &QueryCache::finishWrite);
 }
 
 QueryCache::~QueryCache()
 {
-    flush();
     if (m_connection.isEmpty()) return;
-    { if (QSqlDatabase db = QSqlDatabase::database(m_connection, false); db.isOpen()) db.close(); }
+    finishWrite();
+    {
+        QSqlDatabase db = QSqlDatabase::database(m_connection, false);
+        if (!m_dirty.isEmpty() || !m_touched.isEmpty()) takeBatch().write(db);
+        db.close();
+    }
     QSqlDatabase::removeDatabase(m_connection);
 }
 
@@ -83,7 +89,7 @@ std::optional<QueryCache::Entry> QueryCache::read(const QString &key) const
     const QByteArray raw = query.value(0).toByteArray();
     const auto value = decodeValue(raw);
     if (!value) return std::nullopt;
-    Entry entry{*value, query.value(1).toLongLong(), query.value(2).toLongLong(), raw.size()};
+    Entry entry{*value, query.value(1).toLongLong(), query.value(2).toLongLong()};
     m_entries.insert(key, entry);
     return entry;
 }
@@ -132,27 +138,28 @@ QVariant QueryCache::peek(const QString &key) const { const auto c = read(key); 
 void QueryCache::remember(const QString &key, const QVariant &value)
 {
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    m_entries.insert(key, {value, now, now, m_entries.value(key).diskBytes});
+    m_entries.insert(key, {value, now, now});
     if (!persistent(key)) return;
     m_dirty.insert(key); scheduleFlush();
 }
 
 void QueryCache::forget(const QString &key)
 {
+    finishWrite();
     m_entries.remove(key); m_dirty.remove(key); m_touched.remove(key);
     if (m_connection.isEmpty()) return;
     QSqlQuery query(QSqlDatabase::database(m_connection, false));
     query.prepare(QStringLiteral("DELETE FROM entries WHERE key = ?")); query.addBindValue(key);
     if (!query.exec()) qWarning() << "query cache: delete failed" << key << query.lastError().text();
-    m_bytes = -1;
 }
 
 void QueryCache::clear()
 {
-    ++m_generation; m_entries.clear(); m_waiting.clear(); m_dirty.clear(); m_touched.clear(); m_bytes = 0;
+    finishWrite();
+    ++m_generation; m_entries.clear(); m_waiting.clear(); m_dirty.clear(); m_touched.clear();
     if (m_connection.isEmpty()) return;
     QSqlQuery query(QSqlDatabase::database(m_connection, false));
-    if (!query.exec(QStringLiteral("DELETE FROM entries"))) { qWarning() << "query cache: clear failed" << m_diskPath << query.lastError().text(); m_bytes = -1; return; }
+    if (!query.exec(QStringLiteral("DELETE FROM entries"))) { qWarning() << "query cache: clear failed" << m_diskPath << query.lastError().text(); return; }
     if (!query.exec(QStringLiteral("VACUUM"))) qWarning() << "query cache: vacuum failed" << m_diskPath << query.lastError().text();
     QFile::setPermissions(m_diskPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 }
@@ -193,72 +200,98 @@ void QueryCache::removeLegacyFile()
         qWarning() << "query cache: cannot remove legacy cache" << path;
 }
 
+QueryCache::Batch QueryCache::takeBatch()
+{
+    Batch batch;
+    for (const QString &key : std::as_const(m_dirty)) batch.values.insert(key, m_entries.value(key));
+    for (const QString &key : std::as_const(m_touched))
+        if (!m_dirty.contains(key)) batch.touches.insert(key, m_entries.value(key).lastUsed);
+    m_dirty.clear();
+    m_touched.clear();
+    return batch;
+}
+
 void QueryCache::scheduleFlush()
 {
-    if (m_flushScheduled) return;
+    if (m_connection.isEmpty() || m_flushScheduled) return;
     m_flushScheduled = true;
-    QTimer::singleShot(2000, this, [this] { m_flushScheduled = false; flush(); });
-}
+    QTimer::singleShot(2000, this, [this] {
+        m_flushScheduled = false;
+        if (!m_writing.empty()) return scheduleFlush();
+        m_writing = takeBatch();
+        if (m_writing.empty()) return;
 
-void QueryCache::flush()
-{
-    if ((m_dirty.isEmpty() && m_touched.isEmpty()) || m_connection.isEmpty()) return;
-    QSqlDatabase db = QSqlDatabase::database(m_connection, false);
-    if (!db.isOpen()) return;
-    if (m_bytes < 0) m_bytes = totalBytes(db);
-    const QSet<QString> dirty = std::exchange(m_dirty, {}), touched = std::exchange(m_touched, {});
-    if (!db.transaction()) { m_dirty.unite(dirty); m_touched.unite(touched); return; }
-
-    bool ok = true;
-    if (!dirty.isEmpty()) {
-        QSqlQuery old(db), write(db);
-        old.prepare(QStringLiteral("SELECT LENGTH(value) FROM entries WHERE key = ?"));
-        write.prepare(QStringLiteral("INSERT OR REPLACE INTO entries (key, value, fetched_at, last_used) VALUES (?, ?, ?, ?)"));
-        for (const QString &key : dirty) {
-            const auto it = m_entries.find(key);
-            if (it == m_entries.end()) continue;
-            qint64 oldBytes = it->diskBytes;
-            if (oldBytes < 0) {
-                oldBytes = 0; old.bindValue(0, key);
-                if (old.exec() && old.next()) oldBytes = old.value(0).toLongLong();
-                old.finish();
+        // 只把本批变更交给后台。读连接留在主线程，写连接在工作线程内创建和销毁。
+        m_writer.setFuture(QtConcurrent::run([batch = m_writing, path = m_diskPath] {
+            const QString name = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            std::optional<QStringList> evicted;
+            {
+                QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+                db.setDatabaseName(path);
+                if (db.open()) {
+                    QSqlQuery(db).exec(QStringLiteral("PRAGMA synchronous = NORMAL"));
+                    evicted = batch.write(db);
+                } else qWarning() << "query cache: cannot open writer" << db.lastError().text();
             }
-            const QByteArray stored = encodeValue(it->value);
-            write.bindValue(0, key); write.bindValue(1, stored); write.bindValue(2, it->fetchedAt); write.bindValue(3, it->lastUsed);
-            if (!write.exec()) { qWarning() << "query cache: write failed" << key << write.lastError().text(); ok = false; break; }
-            write.finish();
-            it->diskBytes = stored.size(); m_bytes += stored.size() - oldBytes;
-        }
-    }
-    if (ok && !touched.isEmpty()) {
-        QSqlQuery write(db);
-        write.prepare(QStringLiteral("UPDATE entries SET last_used = ? WHERE key = ?"));
-        for (const QString &key : touched) {
-            if (dirty.contains(key)) continue;
-            const auto it = m_entries.constFind(key);
-            if (it == m_entries.constEnd()) continue;
-            write.bindValue(0, it->lastUsed); write.bindValue(1, key);
-            if (!write.exec()) { qWarning() << "query cache: touch failed" << key << write.lastError().text(); ok = false; break; }
-            write.finish();
-        }
-    }
-    if (ok && db.commit()) { evict(db); return; }
-    db.rollback(); m_dirty.unite(dirty); m_touched.unite(touched); m_bytes = -1;
+            QSqlDatabase::removeDatabase(name);
+            return evicted;
+        }));
+    });
 }
 
-void QueryCache::evict(QSqlDatabase &db)
+// 删除、退出登录和关机也从这里收尾，确保先前排队的写入不会恢复旧数据。
+void QueryCache::finishWrite()
 {
-    while (m_bytes > kValueLimit) {
+    if (m_writing.empty()) return;
+    const auto evicted = m_writer.result();
+    if (evicted) {
+        for (const QString &key : *evicted) {
+            if (m_dirty.contains(key)) continue;
+            m_entries.remove(key);
+            m_touched.remove(key);
+        }
+    } else {
+        for (auto it = m_writing.values.cbegin(); it != m_writing.values.cend(); ++it) m_dirty.insert(it.key());
+        for (auto it = m_writing.touches.cbegin(); it != m_writing.touches.cend(); ++it) m_touched.insert(it.key());
+    }
+    m_writing = {};
+}
+
+std::optional<QStringList> QueryCache::Batch::write(QSqlDatabase &db) const
+{
+    if (!db.transaction()) return std::nullopt;
+    QSqlQuery write(db);
+    write.prepare(QStringLiteral("INSERT OR REPLACE INTO entries (key, value, fetched_at, last_used) VALUES (?, ?, ?, ?)"));
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+        write.bindValue(0, it.key()); write.bindValue(1, encodeValue(it->value));
+        write.bindValue(2, it->fetchedAt); write.bindValue(3, it->lastUsed);
+        if (!write.exec()) { qWarning() << "query cache: write failed" << write.lastError().text(); db.rollback(); return std::nullopt; }
+        write.finish();
+    }
+    write.prepare(QStringLiteral("UPDATE entries SET last_used = ? WHERE key = ?"));
+    for (auto it = touches.cbegin(); it != touches.cend(); ++it) {
+        write.bindValue(0, it.value()); write.bindValue(1, it.key());
+        if (!write.exec()) { qWarning() << "query cache: touch failed" << write.lastError().text(); db.rollback(); return std::nullopt; }
+        write.finish();
+    }
+    if (!db.commit()) { db.rollback(); return std::nullopt; }
+
+    QStringList evicted;
+    qint64 bytes = values.isEmpty() ? 0 : totalBytes(db);
+    while (bytes > kValueLimit) {
         QSqlQuery select(db), remove(db);
-        if (!select.exec(QStringLiteral("SELECT key, LENGTH(value) FROM entries ORDER BY last_used ASC LIMIT 64"))) return;
-        QStringList keys; QVariantList keyValues; qint64 freed = 0;
-        while (select.next()) { keys.append(select.value(0).toString()); keyValues.append(select.value(0)); freed += select.value(1).toLongLong(); }
-        if (keys.isEmpty()) { m_bytes = 0; return; }
+        if (!select.exec(QStringLiteral("SELECT key, LENGTH(value) FROM entries ORDER BY last_used ASC LIMIT 64"))) break;
+        QStringList keys;
+        while (bytes > kValueLimit && select.next()) {
+            keys.append(select.value(0).toString());
+            bytes -= select.value(1).toLongLong();
+        }
+        if (keys.isEmpty()) break;
         select.finish();
         remove.prepare(QStringLiteral("DELETE FROM entries WHERE key IN (%1)").arg(QStringList(keys.size(), QStringLiteral("?")).join(u',')));
-        for (const QVariant &key : keyValues) remove.addBindValue(key);
-        if (!remove.exec()) return;
-        for (const QString &key : keys) m_entries.remove(key);
-        m_bytes -= freed;
+        for (const QString &key : keys) remove.addBindValue(key);
+        if (!remove.exec()) break;
+        evicted.append(keys);
     }
+    return evicted;
 }

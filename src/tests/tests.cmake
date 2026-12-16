@@ -23,7 +23,7 @@ function(yunting_add_sdk_test name)
 endfunction()
 
 qt_add_executable(querycache_test tests/querycache_test.cpp querycache.h querycache.cpp perf.h perf.cpp)
-target_link_libraries(querycache_test PRIVATE Qt6::Core Qt6::Sql Qt6::Test Qt6::Network)
+target_link_libraries(querycache_test PRIVATE Qt6::Concurrent Qt6::Core Qt6::Sql Qt6::Test Qt6::Network)
 add_test(NAME querycache COMMAND querycache_test)
 
 qt_add_executable(imagecache_test tests/imagecache_test.cpp imagecache.h imagecache.cpp)
@@ -115,7 +115,7 @@ qt_add_executable(store_test tests/store_test.cpp
     normalize.h normalize.cpp json_util.h crypto.h crypto.cpp perf.h perf.cpp)
 target_include_directories(store_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(store_test PRIVATE -Wall -Wextra)
-target_link_libraries(store_test PRIVATE Qt6::Core Qt6::Sql Qt6::Network Qt6::Test Qt6Keychain::Qt6Keychain OpenSSL::Crypto)
+target_link_libraries(store_test PRIVATE Qt6::Concurrent Qt6::Core Qt6::Sql Qt6::Network Qt6::Test Qt6Keychain::Qt6Keychain OpenSSL::Crypto)
 add_test(NAME store COMMAND store_test)
 
 # 切歌时挂起的 seek 不能落到下一首：本地假接口 + 本地 WAV

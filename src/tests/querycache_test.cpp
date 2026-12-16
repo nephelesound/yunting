@@ -128,6 +128,34 @@ private slots:
         c.remember("playlist:1", "old"); c.forget("playlist:1"); c.query("playlist:1", f.fn(), [&](const QVariant &) { ++n; });
         QVERIFY(f.calls == 1 && n == 1);
     }
+    void delayedWritePreservesNewerChanges()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("cache.db");
+        {
+            QueryCache cache(path);
+            QVERIFY(withDatabase(path, [&](QSqlDatabase &db) {
+                // 占住写锁，让第一批数据在后台等待，期间仍可更新同一个 key。
+                if (!QSqlQuery(db).exec(u"BEGIN IMMEDIATE"_s)) return false;
+                cache.remember("playlist:1", "old");
+                cache.remember("playlist:2", "removed");
+                cache.remember("playlist:3", "kept");
+                QTest::qWait(2300);
+                cache.remember("playlist:1", "new");
+                if (!db.rollback()) return false;
+                cache.forget("playlist:2");
+                QSqlQuery query(db);
+                return query.exec(u"SELECT key FROM entries ORDER BY key"_s)
+                    && query.next() && query.value(0) == "playlist:1"
+                    && query.next() && query.value(0) == "playlist:3" && !query.next();
+            }));
+            QCOMPARE(cache.peek("playlist:1"), QVariant("new"));
+        }
+        QueryCache reopened(path);
+        QCOMPARE(reopened.peek("playlist:1"), QVariant("new"));
+        QVERIFY(!reopened.peek("playlist:2").isValid());
+        QCOMPARE(reopened.peek("playlist:3"), QVariant("kept"));
+    }
     void binaryRoundTripPreservesTypesAndNulls()
     {
         QTemporaryDir d; const QString p = d.filePath("cache.db");
