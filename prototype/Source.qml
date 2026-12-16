@@ -500,13 +500,6 @@ QtObject {
     readonly property var eventPrivacyLevels: [{ value: 0, text: "所有人可见" }, { value: 1, text: "我关注的人可见" }, { value: 6, text: "互相关注的人可见" }, { value: 2, text: "仅自己可见" }]
     function logout() { if (source.live) source.live.logout(); }
 
-    function lyricsTimed(lines) { return lines.length > 0 && lines[0].t >= 0; }
-    function lyricIndex(lines, elapsed) {
-        if (!source.lyricsTimed(lines)) return -1;
-        let lo = 0, hi = lines.length - 1;
-        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (lines[mid].t <= elapsed) lo = mid; else hi = mid - 1; }
-        return lo;
-    }
     function lyrics(trackId) {
         const timed = source.d.lyricsNew;
         if (timed && timed.songId === trackId && timed.lines.length > 0 && timed.lines[0].words !== undefined) return timed.lines;
@@ -514,20 +507,6 @@ QtObject {
         source.need("lyrics:" + trackId); return [];
     }
     function lyricsEntry(trackId) { return (source.d.lyrics || {})[String(trackId)] || null; }
-    function lineFill(line, next, songEnd, time) {
-        if (!line) return 0;
-        if (line.words && line.words.length > 0) {
-            const total = line.words.reduce((n, w) => n + w.text.length, 0); let sung = 0;
-            for (const w of line.words) {
-                if (time >= w.t + w.d) { sung += w.text.length; continue; }
-                if (time > w.t && w.d > 0) sung += w.text.length * (time - w.t) / w.d;
-                break;
-            }
-            return total > 0 ? Math.min(1, sung / total) : 0;
-        }
-        const end = next ? next.t : Math.max(line.t + 1, songEnd);
-        return Math.max(0, Math.min(1, (time - line.t) / (end - line.t)));
-    }
 
     function sized(url, px) { return url ? url.replace(/\?param=\d+y\d+$/, "?param=" + px + "y" + px) : ""; }
     function quoted(name) { return "「" + name + "」"; }

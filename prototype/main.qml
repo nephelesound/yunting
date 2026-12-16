@@ -634,21 +634,27 @@ Kirigami.ApplicationWindow {
         if (on) { root.fullscreenReturnVisibility = root.visibility; root.fullscreenShown = true; root.showFullScreen(); }
         else { root.fullscreenShown = false; if (root.fullscreenReturnVisibility === Window.Maximized) root.showMaximized(); else root.showNormal(); }
     }
+    LyricTimeline {
+        id: lyrics
+        readonly property bool pageShown: root.visible && root.visibility !== Window.Minimized && !root.fullscreenShown && root.nowPlayingView()?.pane === "lyrics"
+        track: root.currentTrack; playing: playback.engine.playing
+        elapsed: lyrics.pageShown || desktopLyrics.visible || miniPlayer.visible ? playback.engine.position : 0
+        animate: desktopLyrics.visible || (lyrics.pageShown && lyrics.timed)
+    }
     DesktopLyrics {
-        id: desktopLyrics; visible: root.desktopLyricsShown; track: root.currentTrack
-        elapsed: playback.engine.position; playing: playback.engine.playing; persist: root.backend !== null
+        id: desktopLyrics; visible: root.desktopLyricsShown; timeline: lyrics; persist: root.backend !== null
         layerShell: root.backend && root.backend.layerShell ? root.backend.layerShell : null
         onCloseRequested: root.desktopLyricsShown = false
     }
     FullscreenCover {
         id: fullscreenCover; parent: Overlay.overlay; anchors.fill: parent; visible: root.fullscreenShown
-        track: root.currentTrack; playing: playback.engine.playing; elapsed: playback.engine.position
+        track: root.currentTrack; playing: playback.engine.playing; elapsed: fullscreenCover.visible ? playback.engine.position : 0
         onCloseRequested: root.setFullscreen(false); onToggleRequested: playback.engine.toggle()
         onPreviousRequested: playback.previous(); onNextRequested: playback.next()
     }
     MiniPlayer {
         id: miniPlayer; track: root.currentTrack; playing: playback.engine.playing
-        elapsed: playback.engine.position; volume: playback.engine.volume
+        line: miniPlayer.visible ? lyrics.current : null; elapsed: miniPlayer.visible ? lyrics.elapsed : 0; volume: playback.engine.volume
         liked: root.currentTrack !== null && Source.isLiked(root.currentTrack.id)
         onVolumeRequested: v => { playback.engine.volume = v; playback.engine.muted = false; }
         onPlayPauseRequested: playback.engine.toggle(); onPreviousRequested: playback.previous(); onNextRequested: playback.next()
@@ -748,6 +754,7 @@ Kirigami.ApplicationWindow {
     }
 
     background: Rectangle { Kirigami.Theme.colorSet: Kirigami.Theme.Header; Kirigami.Theme.inherit: false; color: Kirigami.Theme.backgroundColor }
+    pageStack.visible: !root.fullscreenShown
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.None
     pageStack.columnView.columnResizeMode: Kirigami.ColumnView.SingleColumn
 
@@ -860,7 +867,7 @@ Kirigami.ApplicationWindow {
     Component {
         id: nowPlayingPage
         NowPlayingPage {
-            pane: root.nowPlayingPane; track: root.currentTrack; elapsed: playback.engine.position; playing: playback.engine.playing
+            pane: root.nowPlayingPane; timeline: lyrics
             loggedIn: root.loggedIn; parentText: root.parentName; onLeaveRequested: root.goBack(); onLoginRequested: root.requestLogin()
             onSeekRequested: seconds => { playback.engine.seek(seconds); if (!playback.engine.playing) playback.engine.playing = true; }
         }

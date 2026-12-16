@@ -21,7 +21,7 @@ class AudioEngine : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap track READ track WRITE setTrack NOTIFY trackChanged)
     Q_PROPERTY(bool playing READ playing WRITE setPlaying NOTIFY playingChanged)
-    Q_PROPERTY(double position READ position NOTIFY positionChanged)
+    Q_PROPERTY(double position READ observedPosition NOTIFY positionChanged)
     Q_PROPERTY(double duration READ duration NOTIFY durationChanged)
     Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
@@ -39,6 +39,8 @@ public:
 
     QVariantMap track() const { return m_track; }
     bool playing() const { return m_playing; }
+    // QML 各处共享同一次 time-pos 通知，避免每个绑定都同步查询 mpv。
+    double observedPosition() const { return !m_fileLoaded && m_pendingSeek >= 0 ? m_pendingSeek : m_position; }
     double position() const;
     double duration() const;
     double volume() const { return m_volume; }

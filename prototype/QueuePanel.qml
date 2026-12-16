@@ -29,35 +29,18 @@ Kirigami.OverlayDrawer {
     signal moveRequested(int from, int to)
 
     readonly property var current: panel.currentIndex >= 0 && panel.currentIndex < panel.queue.length ? panel.queue[panel.currentIndex] : null
-    property var upcoming: []
-    ListModel { id: order }
-
-    function sync() {
-        if (!panel.visible) return;
-        const upcoming = panel.queue.slice(panel.currentIndex + 1), next = upcoming.map(t => t.id), shown = [];
-        for (let i = 0; i < order.count; i++) shown.push(panel.upcoming[order.get(i).src].id);
-        const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]), without = (a, k) => a.slice(0, k).concat(a.slice(k + 1));
-        let k = 0;
-        while (k < shown.length && k < next.length && shown[k] === next[k]) k++;
-        if (same(shown, next)) {
-        } else if (shown.length === next.length + 1 && same(without(shown, k), next)) {
-            const leaving = list.itemAtIndex(k);
-            if (leaving) leaving.frozen = panel.upcoming[order.get(k).src];
-            order.remove(k);
-        } else if (next.length === shown.length + 1 && same(without(next, k), shown)) {
-            order.insert(k, { src: k });
-        } else {
-            order.clear();
-            for (let i = 0; i < next.length; i++) order.append({ src: i });
+    UpcomingQueue {
+        id: order
+        active: panel.visible; queue: panel.queue; currentIndex: panel.currentIndex
+        onRemoving: index => {
+            const leaving = list.itemAtIndex(index);
+            if (leaving) leaving.frozen = leaving.track;
         }
-        for (let i = 0; i < order.count; i++) if (order.get(i).src !== i) order.setProperty(i, "src", i);
-        panel.upcoming = upcoming;
     }
-    onVisibleChanged: panel.sync(); onQueueChanged: panel.sync(); onCurrentIndexChanged: panel.sync()
 
     function commitMove(src, to, keepFocus) {
-        if (src !== to) panel.moveRequested(panel.currentIndex + 1 + src, panel.currentIndex + 1 + to);
-        else panel.sync();
+        const destination = panel.currentIndex + 1 + to;
+        if (src !== destination) panel.moveRequested(src, destination);
         if (keepFocus) Qt.callLater(() => { const row = list.itemAtIndex(to); if (row) row.focusTile(); });
     }
 
@@ -91,7 +74,7 @@ Kirigami.OverlayDrawer {
             }
             Item { Layout.fillWidth: true }
             Button {
-                implicitHeight: Tokens.height8; flat: true; enabled: panel.upcoming.length > 0; icon.name: "edit-clear-history-symbolic"
+                implicitHeight: Tokens.height8; flat: true; enabled: order.count > 0; icon.name: "edit-clear-history-symbolic"
                 icon.width: Tokens.iconSm; icon.height: Tokens.iconSm; text: "清空"; font.pixelSize: Tokens.textSm; onClicked: panel.clearRequested()
             }
         }
@@ -193,7 +176,7 @@ Kirigami.OverlayDrawer {
             current: true; showReason: !!modelData.smartReason; note: panel.roomNote(panel.current); onActivated: panel.nowPlayingRequested()
         }
 
-        SectionLabel { Layout.topMargin: Tokens.space4; visible: panel.upcoming.length > 0; text: "接下来播放" }
+        SectionLabel { Layout.topMargin: Tokens.space4; visible: order.count > 0; text: "接下来播放" }
         AppListView {
             id: list; objectName: "queueList"
             Layout.fillWidth: true; Layout.fillHeight: true; leftMargin: Tokens.pageMargin; rightMargin: Tokens.pageMargin; bottomMargin: Tokens.space6
@@ -209,7 +192,7 @@ Kirigami.OverlayDrawer {
 
             delegate: Item {
                 id: row; required property int index; required property int src; property var frozen: null
-                readonly property var track: row.frozen || panel.upcoming[row.src] || { name: "", artist: "", album: "", dur: 0, fee: 0, cover: "" }
+                readonly property var track: row.frozen || order.displayed[row.src] || { name: "", artist: "", album: "", dur: 0, fee: 0, cover: "" }
                 width: list.width - list.leftMargin - list.rightMargin; implicitHeight: tile.implicitHeight
                 function focusTile() { tile.forceActiveFocus(); }
                 ListView.onPooled: Actions.clearFocusWithin(row)
@@ -234,7 +217,7 @@ Kirigami.OverlayDrawer {
             }
 
             Kirigami.PlaceholderMessage {
-                anchors.centerIn: parent; width: parent.width - 2 * Tokens.pageMargin; visible: panel.upcoming.length === 0
+                anchors.centerIn: parent; width: parent.width - 2 * Tokens.pageMargin; visible: order.count === 0
                 icon.name: "view-media-playlist"; text: panel.current ? "这是队列里最后一首" : "队列是空的"
                 explanation: "在任意列表里点一首歌，它所在的列表会成为新的队列"
             }

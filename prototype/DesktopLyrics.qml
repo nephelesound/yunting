@@ -11,22 +11,15 @@ import org.kde.kirigami as Kirigami
 Window {
     id: lyricsWindow
 
-    property var track: null; property real elapsed; property bool playing; property var layerShell: null; property bool persist: false
+    required property LyricTimeline timeline
+    property var layerShell: null; property bool persist: false
     property bool locked: false; property int sizeStep: 1; property bool darkInk: false; property int colorIndex: 0
     property int shadowLevel: 0; property bool showSecond: true; property int left: -1; property int bottomGap: 2 * Tokens.height12
     signal closeRequested()
 
-    readonly property var lines: lyricsWindow.track ? Source.lyrics(lyricsWindow.track.id) : []
-    property real clock: 0
-    onElapsedChanged: if (!lyricsWindow.playing || Math.abs(lyricsWindow.elapsed - lyricsWindow.clock) > 0.35) lyricsWindow.clock = lyricsWindow.elapsed
-    onPlayingChanged: lyricsWindow.clock = lyricsWindow.elapsed
-    FrameAnimation { running: lyricsWindow.visible && lyricsWindow.playing && lyricsWindow.current !== null; onTriggered: lyricsWindow.clock += frameTime }
-
-    readonly property int index: Source.lyricIndex(lyricsWindow.lines, lyricsWindow.clock)
-    readonly property var current: lyricsWindow.index >= 0 ? lyricsWindow.lines[lyricsWindow.index] : null
-    readonly property var next: lyricsWindow.index >= 0 && lyricsWindow.index + 1 < lyricsWindow.lines.length ? lyricsWindow.lines[lyricsWindow.index + 1] : null
-    readonly property real fill: Source.lineFill(lyricsWindow.current, lyricsWindow.next, lyricsWindow.track ? lyricsWindow.track.dur || 0 : 0, lyricsWindow.clock)
-    readonly property string second: !lyricsWindow.showSecond || !lyricsWindow.current ? "" : lyricsWindow.current.tr ? lyricsWindow.current.tr : lyricsWindow.next ? lyricsWindow.next.text : ""
+    readonly property var track: lyricsWindow.timeline.track
+    readonly property var current: lyricsWindow.timeline.current
+    readonly property string second: lyricsWindow.showSecond && lyricsWindow.current ? lyricsWindow.current.tr || lyricsWindow.timeline.next?.text || "" : ""
     readonly property color ink: lyricsWindow.darkInk ? "black" : "white"
     readonly property color backing: lyricsWindow.darkInk ? "white" : "black"
     readonly property color accent: Tokens.accent
@@ -182,7 +175,7 @@ Window {
             Item {
                 id: lineBox; anchors.horizontalCenter: parent.horizontalCenter; width: Math.min(Math.ceil(base.implicitWidth), textColumn.width); height: base.implicitHeight
                 LyricText { id: base; width: parent.width; text: lyricsWindow.current ? lyricsWindow.current.text : lyricsWindow.track ? lyricsWindow.track.name + " — " + lyricsWindow.track.artist : "云听"; font.pixelSize: lyricsWindow.sizes[0]; font.weight: Font.DemiBold; color: lyricsWindow.current ? Qt.alpha(lyricsWindow.ink, Tokens.desktopInk) : lyricsWindow.ink }
-                Item { width: parent.width * lyricsWindow.fill; height: parent.height; clip: true; LyricText { width: lineBox.width; text: base.text; font: base.font; color: lyricsWindow.fillColor } }
+                Item { width: parent.width * lyricsWindow.timeline.fill; height: parent.height; clip: true; LyricText { width: lineBox.width; text: base.text; font: base.font; color: lyricsWindow.fillColor } }
             }
             LyricText { id: secondLine; width: textColumn.width; visible: text.length > 0; text: lyricsWindow.second; font.pixelSize: lyricsWindow.sizes[1]; font.weight: Font.Medium; color: Qt.alpha(lyricsWindow.ink, Tokens.desktopInk) }
         }

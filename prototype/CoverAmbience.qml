@@ -2,8 +2,13 @@
 import QtQuick
 import org.kde.kirigami as Kirigami
 
-Item {
+Rectangle {
     id: ambience
+    color: Kirigami.Theme.backgroundColor
+    // 封面只有 8 像素，渐变只沿纵向变化。合成后放大，滚动时不再逐层混合整屏。
+    layer.enabled: true
+    layer.textureSize: Qt.size(64, 256)
+    layer.smooth: true
     property string cover
     Kirigami.Theme.colorSet: Kirigami.Theme.Header
     Kirigami.Theme.inherit: false

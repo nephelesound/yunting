@@ -26,6 +26,16 @@ Item {
             return null;
         }
 
+        function test_fullscreenReturnsToTheSameLyricsPage() {
+            const window = makeWindow({ fixture: "worst" });
+            window.open("nowplaying");
+            const page = window.pageStack.currentItem;
+            tryCompare(page, "visible", true);
+            window.setFullscreen(true); tryCompare(page, "visible", false);
+            window.setFullscreen(false); tryCompare(page, "visible", true);
+            compare(window.pageStack.currentItem, page);
+            window.close();
+        }
         function test_repeated_same_route_does_not_grow_history() {
             const window = makeWindow(); window.history = []; window.page = "user"; window.userId = 42;
             for (let i = 0; i < 3; i++) window.open("user", "", { userId: 42 });

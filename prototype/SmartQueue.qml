@@ -8,16 +8,15 @@ QtObject {
 
     required property var player; required property var source
     property bool persist: false; property bool enabled: true; readonly property int maxAppend: 5
-    property var profile: ({ tracks: {}, artists: {}, updated: 0 })
+    readonly property ListeningHistory history: ListeningHistory { settings: smart.saved }
     property var lastTrack: null; property bool lastStarted: false; property real lastPosition: 0; property bool lastFinished: false
     property var lastAppendAt: 0; property string lastReason: ""; property bool restored: false
-    property Component settingsComponent: Component { Settings { category: "smartQueue"; property bool enabled: true; property string taste: "{}" } }
+    property Component settingsComponent: Component { Settings { category: "smartQueue"; property bool enabled: true } }
     property var saved: null
 
     Component.onCompleted: {
         if (smart.persist) {
             smart.saved = smart.settingsComponent.createObject(smart); smart.enabled = smart.saved.enabled;
-            try { const parsed = JSON.parse(smart.saved.taste); if (parsed && typeof parsed === "object") smart.profile = smart.normalizeProfile(parsed); } catch (e) {}
         }
         smart.restored = true; smart.lastTrack = smart.player.current ? Object.assign({}, smart.player.current) : null;
         smart.lastStarted = false; smart.lastPosition = 0; smart.lastFinished = false;
@@ -25,39 +24,6 @@ QtObject {
     }
 
     property Binding enabledBinding: Binding { when: smart.persist && smart.restored; target: saved; property: "enabled"; value: smart.enabled }
-    property Binding tasteBinding: Binding { when: smart.persist && smart.restored; target: saved; property: "taste"; value: JSON.stringify(smart.profile) }
-
-    function normalizeProfile(raw) {
-        return { tracks: raw && typeof raw.tracks === "object" && raw.tracks !== null ? raw.tracks : {},
-                 artists: raw && typeof raw.artists === "object" && raw.artists !== null ? raw.artists : {}, updated: Number(raw && raw.updated) || 0 };
-    }
-    function artistScore(name) { return Number(smart.profile.artists[name] || 0); }
-    function bumpArtist(name, delta) {
-        if (!name) return;
-        const artists = Object.assign({}, smart.profile.artists);
-        artists[name] = Math.max(-8, Math.min(20, smart.artistScore(name) + delta));
-        smart.profile = { tracks: smart.profile.tracks, artists, updated: Date.now() };
-    }
-    function _saveTrack(id, stats) { const tracks = Object.assign({}, smart.profile.tracks); tracks[id] = stats; smart.profile = { tracks, artists: smart.profile.artists, updated: Date.now() }; }
-    function recordStart(track) {
-        if (!track || !track.id) return;
-        const id = String(track.id), old = smart.profile.tracks[id] || {};
-        const stats = Object.assign({}, old, { plays: (Number(old.plays) || 0) + 1, finishes: Number(old.finishes) || 0, skips: Number(old.skips) || 0,
-                                               artist: track.artist || old.artist || "", name: track.name || old.name || "", last: Date.now() });
-        smart._saveTrack(id, stats); smart.bumpArtist(stats.artist, 0.35);
-    }
-    function recordEnd(track, position, duration, finished) {
-        if (!track || !track.id) return;
-        const id = String(track.id), old = smart.profile.tracks[id]; if (!old) return;
-        const total = Number(duration) || Number(track.dur) || 0, pos = Number(position) || 0;
-        const ratio = total > 0 ? Math.min(1, pos / total) : (finished ? 1 : 0);
-        const skipped = !finished && ratio < 0.5 && pos < 30, completed = finished || ratio >= 0.9;
-        const stats = Object.assign({}, old, { last: Date.now() });
-        if (completed) stats.finishes = (Number(old.finishes) || 0) + 1;
-        if (skipped) stats.skips = (Number(old.skips) || 0) + 1;
-        smart._saveTrack(id, stats);
-        if (completed) smart.bumpArtist(stats.artist, 0.25); else if (skipped) smart.bumpArtist(stats.artist, -0.2);
-    }
 
     function addPool(out, list, weight) { for (let i = 0; list && i < list.length; i++) if (list[i] && list[i].id) out.push({ track: list[i], weight }); }
     function candidatePool() {
@@ -69,18 +35,18 @@ QtObject {
         return out;
     }
     function score(track, weight) {
-        const stats = smart.profile.tracks[String(track.id)] || {}, plays = Number(stats.plays) || 0;
+        const stats = smart.history.trackStats(track.id) || {}, plays = Number(stats.plays) || 0;
         const completion = plays > 0 ? (Number(stats.finishes) || 0) / plays : 0, skipRate = plays > 0 ? (Number(stats.skips) || 0) / plays : 0;
         const recency = Math.exp(-Math.max(0, stats.last ? (Date.now() - stats.last) / 86400000 : 999) / 10);
         const liked = smart.source.isLiked && smart.source.isLiked(track.id) ? 1.3 : 0;
         const sameArtist = smart.player.current && smart.player.current.artist && track.artist === smart.player.current.artist ? 0.35 : 0;
-        return (Number(weight) || 0) + smart.artistScore(track.artist) * 0.55 + completion * 1.6 + liked + sameArtist
+        return (Number(weight) || 0) + smart.history.artistScore(track.artist) * 0.55 + completion * 1.6 + liked + sameArtist
             + (plays === 0 ? 0.75 : 0) - recency * 1.1 - skipRate * 1.4;
     }
     function reasonFor(track) {
-        const stats = smart.profile.tracks[String(track.id)] || {};
+        const stats = smart.history.trackStats(track.id) || {};
         if (smart.source.isLiked && smart.source.isLiked(track.id)) return "你点过红心";
-        if (smart.artistScore(track.artist) > 1.0) return "常听 " + track.artist;
+        if (smart.history.artistScore(track.artist) > 1.0) return "常听 " + track.artist;
         return (Number(stats.plays) || 0) > 0 ? "最近常听" : "换换口味";
     }
     function rankCandidates(pool, limit, exclude) {
@@ -124,14 +90,14 @@ QtObject {
         function onPlayingChanged() {
             if (!smart.player.engine.playing || smart.lastStarted || !smart.player.current) return;
             smart.lastTrack = Object.assign({}, smart.player.current); smart.lastStarted = true;
-            smart.lastPosition = 0; smart.lastFinished = false; smart.recordStart(smart.player.current);
+            smart.lastPosition = 0; smart.lastFinished = false; smart.history.recordStart(smart.player.current);
         }
         function onFinished() { smart.lastFinished = true; smart.lastPosition = Number(smart.player.engine.duration) || smart.lastPosition; }
         function onTrackChanged() {
-            if (smart.lastTrack && smart.lastStarted) smart.recordEnd(smart.lastTrack, smart.lastPosition, smart.lastTrack.dur, smart.lastFinished);
+            if (smart.lastTrack && smart.lastStarted) smart.history.recordEnd(smart.lastTrack, smart.lastPosition, smart.lastTrack.dur, smart.lastFinished);
             smart.lastTrack = smart.player.current ? Object.assign({}, smart.player.current) : null;
             smart.lastStarted = !!smart.player.current; smart.lastPosition = 0; smart.lastFinished = false;
-            if (smart.player.current) smart.recordStart(smart.player.current);
+            if (smart.player.current) smart.history.recordStart(smart.player.current);
             smart.prefetchNext(); smart.maybeExtend();
         }
     }

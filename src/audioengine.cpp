@@ -96,7 +96,7 @@ double AudioEngine::position() const
     double v = 0;
     if (seekInFlight()) return m_seekTarget;
     if (!m_switching && m_fileLoaded && readDouble(m_controller, "time-pos", &v)) return v;
-    return (!m_fileLoaded && m_pendingSeek >= 0) ? m_pendingSeek : m_position;
+    return observedPosition();
 }
 
 double AudioEngine::duration() const

@@ -14,12 +14,20 @@ QtObject {
         if (i < 0 || i >= tracks.length) return;
         const track = tracks[i];
         if (!playback.playable(track)) { playback.blocked(track, Format.blockedBy(track, playback.vip)); return; }
-        if (tracks !== playback.queue) playback.origin = origin || "";
-        playback.queue = tracks; playback.index = i; playback.engine.track = track; playback.engine.playing = true;
+        if (tracks !== playback.queue) { playback.origin = origin || ""; playback.queue = tracks; }
+        playback.index = i; playback.engine.track = track; playback.engine.playing = true;
     }
     function step(delta) {
         const n = playback.queue.length; if (n === 0) return;
         if (playback.mode === 2) {
+            // 先均匀抽样，受限曲目太多时再枚举，以免一直抽不到。
+            for (let attempt = 0; attempt < 8; ++attempt) {
+                const k = Math.floor(Math.random() * n);
+                if (k !== playback.index && playback.playable(playback.queue[k])) {
+                    playback.play(playback.queue, k);
+                    return;
+                }
+            }
             const c = []; for (let k = 0; k < n; k++) if (k !== playback.index && playback.playable(playback.queue[k])) c.push(k);
             if (c.length > 0) playback.play(playback.queue, c[Math.floor(Math.random() * c.length)]);
             return;

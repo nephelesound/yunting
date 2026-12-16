@@ -12,6 +12,7 @@ PersonAvatar PersonAvatar.qml
 CoverAmbience CoverAmbience.qml
 PageAmbience PageAmbience.qml
 CoverFlight CoverFlight.qml
+LyricTimeline LyricTimeline.qml
 DesktopLyrics DesktopLyrics.qml
 MiniPlayer MiniPlayer.qml
 MvPage MvPage.qml
@@ -41,6 +42,7 @@ IconButton IconButton.qml
 InboxPage InboxPage.qml
 LoginDialog LoginDialog.qml
 AppDialog AppDialog.qml
+UpcomingQueue UpcomingQueue.qml
 QueuePanel QueuePanel.qml
 MediaTile MediaTile.qml
 MinePage MinePage.qml
@@ -57,6 +59,7 @@ SimEngine SimEngine.qml
 SimSession SimSession.qml
 TrackTile TrackTile.qml
 Toast Toast.qml
+ListeningHistory ListeningHistory.qml
 SmartQueue SmartQueue.qml
 WikiPane WikiPane.qml
 SimilarPane SimilarPane.qml

@@ -32,14 +32,36 @@ Item {
         if (persisted.pivots.includes(saved.page)) persisted.window.switchPivot(saved.page);
         if (saved.width > 0 && saved.height > 0) { persisted.window.width = saved.width; persisted.window.height = saved.height; }
         if (saved.maximized) persisted.window.showMaximized();
-        persisted.restored = true;
+        persisted.restored = true; persisted.queueDirty = true; Qt.callLater(persisted.saveQueue);
     }
 
-    readonly property int windowStart: Math.max(0, Math.min(persisted.player.index - persisted.maxQueue / 2, persisted.player.queue.length - persisted.maxQueue))
-    Binding { when: persisted.restored; target: saved; property: "queue"; value: JSON.stringify(persisted.player.queue.slice(persisted.windowStart, persisted.windowStart + persisted.maxQueue)) }
-    Binding { when: persisted.restored; target: saved; property: "index"; value: persisted.player.index - persisted.windowStart }
+    // 顺序播放只更新索引。离开已保存的范围才移动窗口，正常退出时仍按当前曲目居中。
+    property int windowStart: 0
+    property bool queueDirty: false
+    function saveQueue(center) {
+        const index = persisted.player.index, queue = persisted.player.queue;
+        const start = Math.max(0, Math.min(index - persisted.maxQueue / 2, queue.length - persisted.maxQueue));
+        if (persisted.queueDirty || index < persisted.windowStart || index >= persisted.windowStart + persisted.maxQueue
+                || (center && start !== persisted.windowStart)) {
+            persisted.windowStart = start;
+            saved.queue = JSON.stringify(queue.slice(start, start + persisted.maxQueue));
+            persisted.queueDirty = false;
+        }
+        saved.index = index - persisted.windowStart;
+    }
+    Connections {
+        target: persisted.player; enabled: persisted.restored
+        function onQueueChanged() { persisted.queueDirty = true; Qt.callLater(persisted.saveQueue); }
+        function onIndexChanged() { Qt.callLater(persisted.saveQueue); }
+    }
     Binding { when: persisted.restored; target: saved; property: "origin"; value: persisted.player.origin }
-    Connections { target: Qt.application; function onAboutToQuit() { saved.position = Math.floor(persisted.player.engine.position); } }
+    Connections {
+        target: Qt.application
+        function onAboutToQuit() {
+            persisted.saveQueue(true);
+            saved.position = Math.floor(persisted.player.engine.position);
+        }
+    }
     Binding { when: persisted.restored; target: saved; property: "volume"; value: persisted.player.engine.volume }
     Binding { when: persisted.restored; target: saved; property: "muted"; value: persisted.player.engine.muted }
     Binding { when: persisted.restored; target: saved; property: "quality"; value: persisted.player.engine.quality }

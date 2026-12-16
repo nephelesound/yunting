@@ -14,10 +14,11 @@ Item {
     Kirigami.Theme.inherit: false
 
     Rectangle {
-        anchors.fill: parent
+        anchors { top: tint.bottom; bottom: parent.bottom; left: parent.left; right: parent.right }
         color: Kirigami.Theme.backgroundColor
     }
     CoverAmbience {
+        id: tint
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top

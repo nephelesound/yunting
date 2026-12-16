@@ -21,9 +21,7 @@ Window {
     signal volumeRequested(real volume)
 
     readonly property int shadowRoom: Tokens.space4
-    readonly property var lines: mini.track ? Source.lyrics(mini.track.id) : []
-    readonly property int lineIndex: Source.lyricIndex(mini.lines, mini.elapsed)
-    readonly property var line: mini.lineIndex >= 0 ? mini.lines[mini.lineIndex] : null
+    property var line: null
     readonly property string second: mini.playing && mini.line && mini.line.text ? mini.line.text : mini.track ? mini.track.artist : ""
 
     title: "迷你播放器 — 云听"

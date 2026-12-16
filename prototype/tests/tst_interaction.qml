@@ -10,7 +10,8 @@ Item {
 
     Component { id: linkComponent; LinkText { font.pixelSize: Tokens.textSm } }
     Component { id: tileComponent; TrackTile { width: 900 } }
-    Component { id: nowPlayingComponent; NowPlayingPage { width: root.width; height: root.height } }
+    Component { id: timelineComponent; LyricTimeline {} }
+    Component { id: nowPlayingComponent; NowPlayingPage { width: root.width; height: root.height; timeline: LyricTimeline {} } }
     Component { id: inboxComponent; InboxPage { width: root.width; height: root.height } }
     Component { id: listenPopupComponent; ListenPopup { active: true } }
     Component { id: spyComponent; SignalSpy {} }
@@ -19,7 +20,7 @@ Item {
     Component { id: roomComponent; SimListenTogether {} }
     Component { id: barComponent; PlayerBar { width: root.width } }
     Component { id: listPageComponent; PlaylistPage { width: root.width; height: root.height } }
-    Component { id: lyricsComponent; DesktopLyrics {} }
+    Component { id: lyricsComponent; DesktopLyrics { id: desktop; timeline: LyricTimeline { animate: desktop.visible } } }
     Component { id: trackMenuComponent; TrackMenu {} }
     Component { id: shareTargetsComponent; ShareTargets {} }
     Component { id: commentRowComponent; CommentRow { width: 600 } }
@@ -58,8 +59,13 @@ Item {
         function scrollUntilMoved(view, item, maxSteps, stepY, stopFn) {
             for (let i = 1; i <= maxSteps; ++i) { view.contentY += stepY; view.forceLayout(); if (stopFn(i)) break; }
         }
+        function nowPlaying(props) {
+            const page = createTemporaryObject(nowPlayingComponent, root);
+            Object.assign(page.timeline, props);
+            return page;
+        }
         function lyricsPage() {
-            const page = createTemporaryObject(nowPlayingComponent, root, { track: { id: Number(Object.keys(Source.d.lyrics)[0]), name: "歌", artist: "歌手", cover: "", dur: 300 }, elapsed: 0 });
+            const page = nowPlaying({ track: { id: Number(Object.keys(Source.d.lyrics)[0]), name: "歌", artist: "歌手", cover: "", dur: 300 }, elapsed: 0 });
             const view = findChild(page, "lyrics"); tryVerify(() => view.count > 3 && view.height > 0); wait(50); return { page, view };
         }
         function listenPanel(state, host) {
@@ -69,8 +75,9 @@ Item {
         }
         function desktopLyrics(props) {
             const track = { id: Number(Object.keys(Source.d.lyrics)[0]), name: "歌", artist: "歌手", cover: "", dur: 300 };
-            const w = createTemporaryObject(lyricsComponent, root, Object.assign({ track, layerShell: fakeLayerShell }, props));
-            tryVerify(() => w.lines.length > 3); return w;
+            const w = createTemporaryObject(lyricsComponent, root, { layerShell: fakeLayerShell });
+            Object.assign(w.timeline, { track }, props);
+            tryVerify(() => w.timeline.lines.length > 3); return w;
         }
 
         function test_linkTextHoversAndOpensThePartUnderThePointer() {
@@ -104,6 +111,9 @@ Item {
             panel.queue = [a, b, d]; compare(list.count, 2); tryVerify(() => names() === "BD"); verify(list.itemAtIndex(0) === rowB && list.itemAtIndex(1) === rowD);
             panel.queue = [a, b, x, d]; tryVerify(() => names() === "BXD"); verify(list.itemAtIndex(0) === rowB && list.itemAtIndex(2) === rowD);
             panel.currentIndex = 1; tryVerify(() => names() === "XD"); verify(list.itemAtIndex(1) === rowD);
+            panel.currentIndex = 0; tryVerify(() => names() === "BXD"); verify(list.itemAtIndex(2) === rowD);
+            panel.currentIndex = 3; tryCompare(list, "count", 0);
+            panel.currentIndex = 0; tryVerify(() => names() === "BXD");
         }
         function test_queueScrollAndReopenAfterSkipping() {
             const tracks = Array.from({ length: 100 }, (_, i) => Object.assign({}, root.track, { id: i + 1 }));
@@ -141,12 +151,12 @@ Item {
             const guest = listenPanel("together", false); mouseClick(guest.end); verify(!guest.room.inRoom);
         }
         function test_desktopLyricsFillFollowsTheLine() {
-            const probe = desktopLyrics({}), w = desktopLyrics({ elapsed: (probe.lines[2].t + probe.lines[3].t) / 2, playing: false });
-            compare(w.index, 2); fuzzyCompare(w.fill, 0.5, 0.01);
+            const probe = desktopLyrics({}), w = desktopLyrics({ elapsed: (probe.timeline.lines[2].t + probe.timeline.lines[3].t) / 2, playing: false });
+            compare(w.timeline.index, 2); fuzzyCompare(w.timeline.fill, 0.5, 0.01);
         }
         function test_desktopLyricsFillMovesBetweenEngineUpdates() {
-            const probe = desktopLyrics({}), w = desktopLyrics({ elapsed: probe.lines[2].t, playing: false });
-            w.visible = true; const before = w.fill; w.playing = true; tryVerify(() => w.fill > before + 0.01, 2000); w.playing = false; fuzzyCompare(w.clock, w.elapsed, 0.001);
+            const probe = desktopLyrics({}), w = desktopLyrics({ elapsed: probe.timeline.lines[2].t, playing: false });
+            w.visible = true; const before = w.timeline.fill; w.timeline.playing = true; tryVerify(() => w.timeline.fill > before + 0.01, 2000); w.timeline.playing = false; fuzzyCompare(w.timeline.clock, w.timeline.elapsed, 0.001);
         }
         function test_desktopLyricsPlacementStaysOnScreen() {
             const w = desktopLyrics({}); w.placeDefault(); fuzzyCompare(w.left, (w.screenWidth - w.width) / 2, 1);
@@ -184,9 +194,17 @@ Item {
         }
         function test_lineFillFollowsWords() {
             const line = { t: 1, text: "abcd", words: [{ t: 1, d: 1, text: "ab" }, { t: 2, d: 2, text: "cd" }] };
-            compare(Source.lineFill(line, null, 0, 0.5), 0); fuzzyCompare(Source.lineFill(line, null, 0, 1.5), 0.25, 0.001);
-            fuzzyCompare(Source.lineFill(line, null, 0, 3), 0.75, 0.001); compare(Source.lineFill(line, null, 0, 9), 1);
-            fuzzyCompare(Source.lineFill({ t: 10, text: "x" }, { t: 20 }, 0, 15), 0.5, 0.001);
+            const fill = createTemporaryObject(timelineComponent, root).lineProgress(line, null, 0);
+            compare(fill(0.5), 0); fuzzyCompare(fill(1.5), 0.25, 0.001);
+            fuzzyCompare(fill(3), 0.75, 0.001); compare(fill(9), 1); compare(fill(2), 0.5);
+            fuzzyCompare(createTemporaryObject(timelineComponent, root).lineProgress({ t: 10, text: "x" }, { t: 20 }, 0)(15), 0.5, 0.001);
+        }
+        function test_lyricGapsAndOverlappingWords() {
+            const fill = createTemporaryObject(timelineComponent, root).lineProgress({ words: [
+                { t: 1, d: 2, text: "ab" }, { t: 2, d: 0.5, text: "c" }, { t: 5, d: 0, text: "d" }
+            ] }, null, 0);
+            compare(fill(2.5), 0.375); compare(fill(3), 0.75); compare(fill(4.9), 0.75);
+            compare(fill(5), 1); compare(fill(1), 0);
         }
         function test_peoplePrivacyIsInlineState() {
             Source.markRequestRestricted("userFolloweds:4242", "用户隐私无权限查看");
@@ -375,7 +393,7 @@ Item {
         function test_longLyricWrapsInsteadOfEliding() {
             const longText = "很长的一句歌词，要在半屏宽度里折成两行".repeat(4);
             withSnapshot({ lyrics: { "9090": { lines: [{ t: 0, text: longText }], pureMusic: false } } }, null, () => {
-                const page = createTemporaryObject(nowPlayingComponent, root, { track: { id: 9090, name: "歌", artist: "歌手", cover: "", dur: 300 }, elapsed: 0 });
+                const page = nowPlaying({ track: { id: 9090, name: "歌", artist: "歌手", cover: "", dur: 300 }, elapsed: 0 });
                 const view = findChild(page, "lyrics"); tryVerify(() => view.count === 1 && view.itemAtIndex(0) !== null);
                 const line = view.itemAtIndex(0), text = findChild(line, "lyricText"); verify(text !== null && line.textHeight > page.pitch && text.lineCount > 1);
             });
@@ -383,7 +401,7 @@ Item {
         function test_wrappedCurrentLineStaysCentered() {
             const longText = "很长的一句歌词，要在半屏宽度里折成两行".repeat(4);
             withSnapshot({ lyrics: { "9091": { lines: [{ t: 0, text: longText }], pureMusic: false } } }, null, () => {
-                const page = createTemporaryObject(nowPlayingComponent, root, { track: { id: 9091, name: "歌", artist: "歌手", cover: "", dur: 300 }, elapsed: 0 });
+                const page = nowPlaying({ track: { id: 9091, name: "歌", artist: "歌手", cover: "", dur: 300 }, elapsed: 0 });
                 const view = findChild(page, "lyrics"); tryVerify(() => view.count === 1 && view.itemAtIndex(0) !== null);
                 const text = findChild(view.itemAtIndex(0), "lyricText"), focusCenter = view.mapToItem(page, 0, 0).y + view.focusOffset + page.pitch / 2;
                 tryVerify(() => Math.abs(text.mapToItem(page, 0, text.height / 2).y - focusCenter) <= 2, 1000);
@@ -394,8 +412,8 @@ Item {
             const plate = findChild(line, "linePlate"); verify(plate !== null && plate.mapToItem(p.view, 0, 0).x >= -0.5);
         }
         function test_coverHasASteadySoftShadow() {
-            const page = createTemporaryObject(nowPlayingComponent, root, { track: { id: 1, name: "歌", artist: "歌手", cover: "", dur: 300 }, elapsed: 0, playing: true });
-            const cover = page.coverItem, y = cover.y; verify(cover.radius > 0 && cover.shadowed); page.playing = false; wait(300); verify(cover.shadowed && cover.y === y);
+            const page = nowPlaying({ track: { id: 1, name: "歌", artist: "歌手", cover: "", dur: 300 }, elapsed: 0, playing: true });
+            const cover = page.coverItem, y = cover.y; verify(cover.radius > 0 && cover.shadowed); page.timeline.playing = false; wait(300); verify(cover.shadowed && cover.y === y);
         }
         function test_switchingConversationLogsNothing() {
             const msg = (id, text) => ({ key: String(id), id, fromUserId: 5, fromName: "Jo", fromAvatar: "", mine: false, time: 1700000000000 + id, batchId: "", message: { kind: "text", text } });
@@ -428,7 +446,7 @@ Item {
             Source.markRequestFailed("lyrics:8080", "旧的失败");
             try {
                 withSnapshot({ lyrics: { "8080": { lines: [], pureMusic: true } } }, null, () => {
-                    const page = createTemporaryObject(nowPlayingComponent, root, { track: { id: 8080, name: "纯音乐", artist: "A", cover: "", dur: 100 }, elapsed: 0 });
+                    const page = nowPlaying({ track: { id: 8080, name: "纯音乐", artist: "A", cover: "", dur: 100 }, elapsed: 0 });
                     const empty = findChild(page, "lyricsEmpty"); tryVerify(() => empty !== null && empty.visible); compare(empty.parts[0].text, "纯音乐，请欣赏");
                 });
             } finally { Source.clearRequestFailure("lyrics:8080"); delete Source.failedAt["lyrics:8080"]; }

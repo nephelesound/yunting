@@ -12,14 +12,11 @@ ScreenFrame {
     scroller: page.pane === "comments" ? commentList : page.pane === "wiki" ? wikiPane : page.pane === "similar" ? similarPane : null
     kept: ["pane"]
 
-    property var track; property real elapsed; property bool playing
-    property string pane: "lyrics"; property real clock: 0
-    onElapsedChanged: if (!page.playing || Math.abs(page.elapsed - page.clock) > 0.35) page.clock = page.elapsed
-    onPlayingChanged: page.clock = page.elapsed
-    FrameAnimation { running: page.visible && page.playing && page.pane === "lyrics" && page.timed; onTriggered: page.clock += frameTime }
-
-    readonly property bool timed: page.lines.length > 0 && page.lines[0].words !== undefined
-    readonly property real fill: page.timed ? Source.lineFill(page.lines[page.lyricIndex], page.lines[page.lyricIndex + 1] || null, page.track ? page.track.dur || 0 : 0, page.clock) : 0
+    required property LyricTimeline timeline
+    property string pane: "lyrics"
+    readonly property var track: page.timeline.track
+    readonly property var lines: page.timeline.lines
+    readonly property int lyricIndex: page.timeline.index
     signal seekRequested(real seconds)
     property bool coverHidden: false
     readonly property Item coverItem: pageCover
@@ -34,10 +31,8 @@ ScreenFrame {
     readonly property int coverTopRow: Math.max(1, Math.floor((page.rows - page.coverRows - 1) / 2))
     readonly property int focusRow: page.coverTopRow + Math.floor(page.coverRows / 2)
 
-    readonly property var lines: page.track ? Source.lyrics(page.track.id) : []
     readonly property var wiki: page.track && page.pane === "wiki" ? Source.wiki(page.track.id) : null
     readonly property var similar: page.track && page.pane === "similar" ? Source.similarTo(page.track.id) : null
-    readonly property int lyricIndex: Source.lyricIndex(page.lines, page.elapsed)
 
     ColumnLayout {
         x: Math.round((parent.width / 2 - width) / 2); y: page.coverTopRow * page.pitch
@@ -51,7 +46,7 @@ ScreenFrame {
             Loader {
                 id: dynamicCover
                 readonly property string url: page.track && Source.live ? Source.dynamicCover(page.track.id) : ""
-                readonly property bool wanted: dynamicCover.url.length > 0 && page.visible && page.playing && !page.coverHidden
+                readonly property bool wanted: dynamicCover.url.length > 0 && page.visible && page.timeline.playing && !page.coverHidden
                 property string loaded: ""
                 readonly property var player: dynamicCover.item
                 readonly property bool shown: dynamicCover.wanted && dynamicCover.loaded === dynamicCover.url && dynamicCover.player !== null && dynamicCover.player.hasFrame === true
@@ -165,7 +160,7 @@ ScreenFrame {
                     property color ink: line.current || !line.seekable ? Kirigami.Theme.textColor : Qt.alpha(Kirigami.Theme.textColor, Tokens.muted)
                     Behavior on ink { ColorAnimation { duration: Tokens.motionBase } }
                     color: original.filling ? "transparent" : original.ink; wrapMode: Text.Wrap
-                    readonly property bool singing: line.current && page.timed
+                    readonly property bool singing: line.current && page.timeline.timed
                     readonly property bool filling: original.singing && original.rows.length > 0
                     property var rows: []; property var laying: []
                     onLineLaidOut: row => {
@@ -175,7 +170,8 @@ ScreenFrame {
                         if (row.isLast && JSON.stringify(original.laying) !== JSON.stringify(original.rows)) original.rows = original.laying;
                     }
                     readonly property real rowsTop: original.topPadding + (original.verticalAlignment === Text.AlignBottom ? 1 : 0.5) * (original.height - original.topPadding - original.bottomPadding - original.contentHeight)
-                    readonly property real sungWidth: page.fill * original.rows.reduce((sum, r) => sum + r.width, 0)
+                    readonly property real totalWidth: original.rows.reduce((sum, r) => sum + r.width, 0)
+                    readonly property real sungWidth: original.filling ? page.timeline.fill * original.totalWidth : 0
                     Item {
                         id: fillLayer; objectName: "fillLayer"; width: original.width; height: original.height
                         readonly property real bleed: original.font.pixelSize / 2

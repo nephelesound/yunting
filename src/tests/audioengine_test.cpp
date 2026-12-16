@@ -133,6 +133,8 @@ private slots:
         audio.setTrack(QVariantMap{{"id", 2.0}, {"dur", 3.0}}); audio.setPlaying(true);
         QVERIFY(waitUntil([&] { return audio.position() > 0.1; }, 8000));
         audio.seek(1.5);
+        QCOMPARE(audio.property("position").toDouble(), 1.5);
+        QVERIFY(waitUntil([&] { return audio.property("position").toDouble() > 1.6; }, 3000));
         QVERIFY(seeked.count() == 1 && waitUntil([&] { return audio.position() > 1.4 && audio.position() < 2.5; }, 8000) && failed.isEmpty());
     }
 
