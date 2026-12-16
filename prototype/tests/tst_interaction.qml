@@ -266,6 +266,17 @@ Item {
             turn(-2400); tryCompare(view, "contentY", 1420);
             turn(3600); tryCompare(view, "contentY", -10);
         }
+        function test_wheelChangesDirectionFromVisiblePosition() {
+            const view = createTemporaryObject(scrollComponent, root, { contentY: 200 });
+            mouseWheel(view, 100, 100, 0, -360);
+            tryVerify(() => view.contentY > 200);
+            const start = view.contentY, positions = [start];
+            view.contentYChanged.connect(() => positions.push(view.contentY));
+            mouseWheel(view, 100, 100, 0, 120);
+            tryCompare(view, "contentY", start - 60);
+            for (let i = 1; i < positions.length; ++i)
+                verify(positions[i] <= positions[i - 1] && positions[i] >= start - 60);
+        }
         function test_prefetchOncePerCursorBeforeBottom() {
             const first = { key: "userEvents:42", items: [{ id: 1 }], next: 1, more: true };
             const view = createTemporaryObject(scrollComponent, root, { paging: first });

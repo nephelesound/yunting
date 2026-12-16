@@ -59,11 +59,11 @@ AbstractButton {
             Item {
                 id: titleRow; Layout.fillWidth: true; implicitHeight: title.implicitHeight
                 readonly property real availableWidth: titleRow.width - (marks.width > 0 ? marks.width + Tokens.space2 : 0)
-                Label { id: title; width: Math.min(implicitWidth, titleRow.availableWidth); text: tile.modelData.name; textFormat: Text.PlainText; font.pixelSize: Tokens.textBase; font.weight: tile.current ? Font.DemiBold : Font.Normal; elide: Text.ElideRight }
-                Label {
+                ListLabel { id: title; width: Math.min(implicitWidth, titleRow.availableWidth); text: tile.modelData.name; font.pixelSize: Tokens.textBase; font.weight: tile.current ? Font.DemiBold : Font.Normal; elide: Text.ElideRight }
+                ListLabel {
                     id: aliasLabel; readonly property real room: titleRow.availableWidth - title.width
                     visible: tile.alias.length > 0 && room > 0; x: title.width; width: Math.min(implicitWidth, Math.max(0, room))
-                    text: visible ? "（" + tile.alias + "）" : ""; textFormat: Text.PlainText; font.pixelSize: Tokens.textBase
+                    text: visible ? "（" + tile.alias + "）" : ""; font.pixelSize: Tokens.textBase
                     font.weight: tile.current ? Font.DemiBold : Font.Normal; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted); elide: Text.ElideRight
                 }
                 Row {

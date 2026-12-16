@@ -26,13 +26,14 @@ Kirigami.WheelHandler {
         const step = -event.angleDelta.y * scroll.verticalStepSize / 120;
         const continuing = motion.running && Math.abs(motion.position - view.contentY) < 1
                            && step * (motion.destination - view.contentY) > 0;
-        if (!continuing) motion.velocity = 0;
         motion.position = view.contentY;
         motion.destination = scroll.bounded((continuing ? motion.destination : view.contentY) + step);
         if (motion.destination === view.contentY) {
             motion.stop();
             return;
         }
+        motion.remaining = 0.16;
+        if (!continuing) motion.velocity = (motion.destination - view.contentY) * 0.4 / motion.remaining;
         event.accepted = true;
         if (!motion.running) motion.start();
     }
@@ -42,6 +43,7 @@ Kirigami.WheelHandler {
         property real position
         property real destination
         property real velocity
+        property real remaining
 
         onTriggered: {
             const view = scroll.flickable;
@@ -49,19 +51,23 @@ Kirigami.WheelHandler {
                 motion.stop();
                 return;
             }
-            // 临界阻尼的解析解。连续滚轮输入只改变目标，保留上一帧的速度。
+            // 用剩余时间重算三次 Hermite 曲线。同向续滚继承速度，末帧速度为零。
             const dt = Math.min(frameTime, 0.04);
-            const rate = 36;
-            const decay = Math.exp(-rate * dt);
+            const t = Math.min(1, dt / motion.remaining);
+            const u = 1 - t;
             motion.destination = scroll.bounded(motion.destination);
             const distance = motion.destination - motion.position;
-            const c = rate * distance - motion.velocity;
-            const next = (distance + c * dt) * decay;
-            motion.velocity = (motion.velocity + rate * c * dt) * decay;
-            const done = next * distance <= 0 || Math.abs(next) < 0.15;
-            motion.position = done ? motion.destination : motion.destination - next;
+            if (distance === 0 || t === 1) {
+                motion.position = motion.destination;
+                motion.stop();
+            } else {
+                // 列表缩短时限制初始斜率，防止越过终点。
+                const slope = distance * Math.max(0, Math.min(3, motion.velocity * motion.remaining / distance));
+                motion.position += t * (t * (3 - 2 * t) * distance + u * u * slope);
+                motion.velocity = u * (6 * t * distance + (1 - 3 * t) * slope) / motion.remaining;
+                motion.remaining -= dt;
+            }
             view.contentY = motion.position;
-            if (done) motion.stop();
         }
     }
 }

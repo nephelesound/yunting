@@ -64,12 +64,12 @@ AbstractButton {
         }
         ColumnLayout {
             Layout.preferredWidth: tile.size; Layout.preferredHeight: Tokens.height12; spacing: 0
-            Label {
+            ListLabel {
                 Layout.fillWidth: true; text: tile.title.replace(/\s+/g, " ").trim()
                 horizontalAlignment: tile.round ? Text.AlignHCenter : Text.AlignLeft
                 font.pixelSize: Tokens.textBase; font.weight: Font.Medium; color: Kirigami.Theme.textColor; elide: Text.ElideRight
             }
-            Label {
+            ListLabel {
                 Layout.fillWidth: true; text: tile.caption.replace(/\s+/g, " ").trim()
                 horizontalAlignment: tile.round ? Text.AlignHCenter : Text.AlignLeft
                 font.pixelSize: Tokens.textSm; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted); elide: Text.ElideRight

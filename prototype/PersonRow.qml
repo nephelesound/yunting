@@ -42,7 +42,7 @@ AbstractButton {
             Layout.fillWidth: true; Layout.preferredWidth: 0; spacing: 0
             RowLayout {
                 Layout.fillWidth: true; spacing: Tokens.space2
-                Label {
+                ListLabel {
                     Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(implicitWidth); text: row.name
                     font.pixelSize: Tokens.textBase; font.weight: row.unread > 0 ? Font.DemiBold : Font.Normal; elide: Text.ElideRight
                 }
@@ -53,7 +53,7 @@ AbstractButton {
             }
             RowLayout {
                 Layout.fillWidth: true; visible: row.detail.length > 0 || row.unread > 0; spacing: Tokens.space2
-                Label { Layout.fillWidth: true; text: row.detail; font.pixelSize: Tokens.textSm; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted); elide: Text.ElideRight; maximumLineCount: 1 }
+                ListLabel { Layout.fillWidth: true; text: row.detail; font.pixelSize: Tokens.textSm; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted); elide: Text.ElideRight; maximumLineCount: 1 }
                 Label { visible: row.unread > 0; text: row.unread > 99 ? "99+" : row.unread; font.pixelSize: Tokens.textSm; font.features: { "tnum": 1 }; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted) }
             }
         }

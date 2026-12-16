@@ -26,7 +26,7 @@ ScreenFrame {
     readonly property int pitch: Tokens.height12
     readonly property int areaHeight: rightHalf.parent ? rightHalf.parent.height : 0
     readonly property int rows: Math.floor((areaHeight - Tokens.space6) / pitch)
-    readonly property int readingHeight: page.areaHeight - page.pitch
+    readonly property int readingHeight: Math.max(0, page.areaHeight - page.pitch)
     readonly property int coverRows: { const n = Math.min(7, page.rows - 2); return n % 2 ? n : n - 1; }
     readonly property int coverTopRow: Math.max(1, Math.floor((page.rows - page.coverRows - 1) / 2))
     readonly property int focusRow: page.coverTopRow + Math.floor(page.coverRows / 2)

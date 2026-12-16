@@ -66,14 +66,14 @@ RowLayout {
         }
 
         LinkText { Layout.fillWidth: true; visible: row.quoted !== null; parts: row.quoted ? [{ text: "回复 @" + row.quoted.user, link: (row.quoted.userId || 0) > 0 }, { text: row.quoted.content }] : []; separator: "："; font.pixelSize: Tokens.textSm; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted); elide: Text.ElideRight; onActivated: Actions.openUser(row.quoted.userId) }
-        Label { id: content; Layout.fillWidth: true; visible: text !== ""; text: row.comment.content || ""; textFormat: Text.PlainText; font.pixelSize: Tokens.textBase; lineHeightMode: Text.FixedHeight; lineHeight: Tokens.lineBase; wrapMode: Text.Wrap; maximumLineCount: row.expanded ? 1000 : 6; elide: Text.ElideRight }
+        ListLabel { id: content; Layout.fillWidth: true; visible: text !== ""; text: row.comment.content || ""; font.pixelSize: Tokens.textBase; lineHeightMode: Text.FixedHeight; lineHeight: Tokens.lineBase; wrapMode: Text.Wrap; maximumLineCount: row.expanded ? 1000 : 6; elide: Text.ElideRight }
         Loader {
             Layout.fillWidth: true; Layout.topMargin: content.visible ? Tokens.space1 : 0
             active: row.voice !== null; visible: active
             sourceComponent: RowLayout {
                 spacing: Tokens.space3
                 VoiceClip { voice: row.voice || {} }
-                Label { Layout.fillWidth: true; visible: text !== ""; text: row.voice?.text || ""; font.pixelSize: Tokens.textSm; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted); elide: Text.ElideRight }
+                ListLabel { Layout.fillWidth: true; visible: text !== ""; text: row.voice?.text || ""; font.pixelSize: Tokens.textSm; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted); elide: Text.ElideRight }
             }
         }
         Row {

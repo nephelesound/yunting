@@ -32,6 +32,7 @@ CommentRow CommentRow.qml
 Cover Cover.qml
 CoverTile CoverTile.qml
 Facts Facts.qml
+ListLabel ListLabel.qml
 LinkText LinkText.qml
 Blurb Blurb.qml
 LocateCurrent LocateCurrent.qml

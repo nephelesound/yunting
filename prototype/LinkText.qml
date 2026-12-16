@@ -1,9 +1,8 @@
 // 行内可点文字链接
 import QtQuick
-import QtQuick.Controls
 import org.kde.kirigami as Kirigami
 
-Label {
+ListLabel {
     id: link
     property var parts: []
     property string separator: " / "

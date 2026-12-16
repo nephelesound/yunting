@@ -29,8 +29,8 @@ AbstractButton {
         }
         ColumnLayout {
             Layout.fillWidth: true; Layout.preferredWidth: 0; spacing: 0
-            Label { Layout.fillWidth: true; text: row.title; font.pixelSize: Tokens.textBase; elide: Text.ElideRight }
-            Label { Layout.fillWidth: true; visible: text.length > 0; text: row.detail; font.pixelSize: Tokens.textSm; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted); elide: Text.ElideRight }
+            ListLabel { Layout.fillWidth: true; text: row.title; font.pixelSize: Tokens.textBase; elide: Text.ElideRight }
+            ListLabel { Layout.fillWidth: true; visible: text.length > 0; text: row.detail; font.pixelSize: Tokens.textSm; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted); elide: Text.ElideRight }
         }
     }
 }

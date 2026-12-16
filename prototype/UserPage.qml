@@ -178,7 +178,7 @@ ScreenFrame {
                             MenuItem { visible: page.mine; height: visible ? implicitHeight : 0; icon.name: "edit-delete"; text: "删除动态…"; onTriggered: page.deleteEventRequested(event.entry) }
                         }
                     }
-                    Label { Layout.fillWidth: true; visible: text.length > 0; text: event.entry.text || ""; font.pixelSize: Tokens.textBase; lineHeightMode: Text.FixedHeight; lineHeight: Tokens.lineBase; wrapMode: Text.Wrap }
+                    ListLabel { Layout.fillWidth: true; visible: text.length > 0; text: event.entry.text || ""; font.pixelSize: Tokens.textBase; lineHeightMode: Text.FixedHeight; lineHeight: Tokens.lineBase; wrapMode: Text.Wrap }
                     ResourceRow {
                         Layout.fillWidth: true; Layout.leftMargin: -Tokens.space1; visible: event.resource.kind !== "other" && (event.resource.name || "").length > 0
                         enabled: Actions.canOpen(event.resource); aspect: event.resource.kind === "mv" || event.resource.kind === "video" ? 16 / 9 : 1
