@@ -233,12 +233,23 @@ QtObject {
                                     playlist: { owner: 0, items: [], total: 0, more: false, next: 0, loading: false } })
     function setLatest(kind, acc) { source._setMapKey("latestComments", kind, acc); }
     function latestFor(t) { const acc = source.latestComments[t.kind]; return acc.owner === t.id ? acc : null; }
+    function appendComments(kind, page) {
+        const acc = source.latestComments[kind];
+        if (!page || page[source.commentKinds[kind].owner] !== acc.owner || page.offset !== acc.next) return;
+        const seen = acc.seen || new Set(acc.items.map(c => c.id));
+        for (const comment of page.items) {
+            if (comment.id && seen.has(comment.id)) continue;
+            if (comment.id) seen.add(comment.id);
+            acc.items.push(comment);
+        }
+        source.setLatest(kind, { owner: acc.owner, items: acc.items, seen, total: page.total, pageSize: page.items.length,
+                                 more: page.more && page.items.length > 0, next: acc.next + page.items.length,
+                                 loading: false, failed: false });
+    }
     readonly property var commentPageRaw: source.d.commentPage || null
-    onCommentPageRawChanged: if (source.commentPageRaw)
-        source.setLatest("song", source.appendPage(source.latestComments.song, source.commentPageRaw.songId, source.commentPageRaw, source.commentPageRaw.items))
+    onCommentPageRawChanged: source.appendComments("song", source.commentPageRaw)
     readonly property var playlistCommentPageRaw: source.d.playlistCommentPage || null
-    onPlaylistCommentPageRawChanged: if (source.playlistCommentPageRaw)
-        source.setLatest("playlist", source.appendPage(source.latestComments.playlist, source.playlistCommentPageRaw.playlistId, source.playlistCommentPageRaw, source.playlistCommentPageRaw.items))
+    onPlaylistCommentPageRawChanged: source.appendComments("playlist", source.playlistCommentPageRaw)
     function moreComments(t) {
         const acc = source.nextPage(source.latestComments[t.kind], t.id, 0, []);
         if (!acc) return;

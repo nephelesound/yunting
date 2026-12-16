@@ -384,6 +384,44 @@ Item {
             const progress = Source.downloading[77]; Source.cancelDownload(77); const afterCancel = Source.downloadState(77);
             Source.downloads = saved; verify(afterStart === "active" && progress === 0.5 && afterCancel === "none"); compare(manager.started, [77]); manager.destroy();
         }
+        function test_commentPagesAppendOnlyNewRows() {
+            const saved = Source.latestComments.song;
+            const comment = id => ({ id, user: "听众", time: id, content: "评论" + id, replyCount: 1 });
+            const page = (offset, ids) => ({ songId: 42, offset, items: ids.map(comment), total: 100, more: true });
+            try {
+                withSnapshot({ comments: { songId: 42, items: [comment(1)], total: 100 } }, null, () => {
+                    Source.setLatest("song", { owner: 42, items: [], next: 0, loading: true });
+                    const view = createTemporaryObject(commentsComponent, root, { thread: Source.commentThread("song", 42) });
+                    Source.appendComments("song", page(0, Array.from({ length: 20 }, (_, i) => i + 1)));
+                    tryCompare(view, "count", 20);
+                    const index = 7;
+                    view.positionViewAtIndex(index, ListView.Beginning); view.forceLayout();
+                    const y = view.contentY, row = view.itemAtIndex(index);
+                    verify(y > 0);
+                    verify(row !== null);
+                    const changed = spy(row, "modelDataChanged");
+                    Source.appendComments("song", page(20, [20, 21, 21, 22]));
+                    tryCompare(view, "count", 22);
+                    compare(view.latest.next, 24);
+                    compare(view.itemAtIndex(index), row);
+                    compare(changed.count, 0);
+                    compare(view.contentY, y);
+                    Source.appendComments("song", page(20, [23]));
+                    Source.appendComments("song", Object.assign(page(24, [24]), { songId: 43 }));
+                    compare(view.latest.next, 24); compare(view.count, 22);
+                    view.positionViewAtEnd(); view.forceLayout();
+                    tryVerify(() => view.itemAtIndex(21) !== null);
+                    compare(view.itemAtIndex(21).modelData.id, 22);
+                });
+            } finally { Source.setLatest("song", saved); }
+        }
+        function test_commentMenuClosesWhenRowReused() {
+            const row = createTemporaryObject(commentRowComponent, root, { comment: { id: 1, user: "甲", content: "短评", time: 1 } });
+            row.openMenu(row, 0, 0);
+            tryVerify(() => row.commentMenu.visible);
+            row.resetForReuse();
+            tryVerify(() => !row.commentMenu.visible);
+        }
         function test_commentPagesKeepExpandedReplies() {
             const latest = Source.latestComments.song, hot = { id: 1, user: "甲", content: "热评", time: 1, replyCount: 2 }, reply = { id: 2, user: "乙", content: "回复".repeat(200), time: 2 }, other = { id: 3, user: "丙", content: "最新", time: 3 };
             const patch = items => ({ comments: { songId: 42, items: [hot], total: 2 }, commentReplies: { songId: 42, commentId: hot.id, items, more: items.length < 2 } });

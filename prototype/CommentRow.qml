@@ -12,15 +12,21 @@ RowLayout {
     property real threadOf: 0; property bool expanded: false; property bool huggable: false
     signal likeRequested(bool liked); signal threadToggled(); signal hugRequested()
 
-    function openMenu(item, x, y) { commentMenu.popup(item, x, y); }
-    function resetForReuse() { commentMenu.close(); row.expanded = false; }
+    property Menu commentMenu: null
+    function openMenu(item, x, y) {
+        if (!row.commentMenu) row.commentMenu = menuComponent.createObject(row);
+        row.commentMenu.popup(item, x, y);
+    }
+    function resetForReuse() { row.commentMenu?.close(); row.expanded = false; }
 
     TapHandler { acceptedButtons: Qt.RightButton; onTapped: eventPoint => row.openMenu(row, eventPoint.position.x, eventPoint.position.y) }
     HoverHandler { id: rowHover }
-    Menu {
-        id: commentMenu
-        MenuItem { visible: row.huggable; height: visible ? implicitHeight : 0; icon.name: "love"; text: "抱一抱"; onTriggered: row.hugRequested() }
-        MenuItem { readonly property string copyText: row.comment.content || (row.voice ? row.voice.text || "" : ""); visible: copyText !== ""; height: visible ? implicitHeight : 0; icon.name: "edit-copy"; text: "复制评论"; onTriggered: Clipboard.copy(copyText) }
+    Component {
+        id: menuComponent
+        Menu {
+            MenuItem { visible: row.huggable; height: visible ? implicitHeight : 0; icon.name: "love"; text: "抱一抱"; onTriggered: row.hugRequested() }
+            MenuItem { readonly property string copyText: row.comment.content || (row.voice ? row.voice.text || "" : ""); visible: copyText !== ""; height: visible ? implicitHeight : 0; icon.name: "edit-copy"; text: "复制评论"; onTriggered: Clipboard.copy(copyText) }
+        }
     }
 
     readonly property var voice: row.comment.voice && row.comment.voice.url ? row.comment.voice : null
@@ -43,7 +49,7 @@ RowLayout {
             VipTag { level: row.comment.vipLevel || "" }
             Label { text: Format.commentTime(row.comment.time); font.pixelSize: Tokens.textSm; font.features: { "tnum": 1 }; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted) }
             Item { Layout.fillWidth: true }
-            IconButton { opacity: rowHover.hovered || commentMenu.visible ? 1 : 0; enabled: opacity > 0; implicitWidth: Tokens.height7; implicitHeight: Tokens.height7; icon.name: "overflow-menu"; text: "更多"; onClicked: row.openMenu(this, 0, height) }
+            IconButton { opacity: rowHover.hovered || row.commentMenu?.visible ? 1 : 0; enabled: opacity > 0; implicitWidth: Tokens.height7; implicitHeight: Tokens.height7; icon.name: "overflow-menu"; text: "更多"; onClicked: row.openMenu(this, 0, height) }
             AbstractButton {
                 id: like; readonly property bool liked: row.comment.liked === true
                 enabled: row.likeable && ((row.comment.id || 0) > 0 || !Source.live)
@@ -60,11 +66,15 @@ RowLayout {
         }
 
         LinkText { Layout.fillWidth: true; visible: row.quoted !== null; parts: row.quoted ? [{ text: "回复 @" + row.quoted.user, link: (row.quoted.userId || 0) > 0 }, { text: row.quoted.content }] : []; separator: "："; font.pixelSize: Tokens.textSm; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted); elide: Text.ElideRight; onActivated: Actions.openUser(row.quoted.userId) }
-        Label { id: content; Layout.fillWidth: true; visible: text !== ""; text: row.comment.content || ""; font.pixelSize: Tokens.textBase; lineHeightMode: Text.FixedHeight; lineHeight: Tokens.lineBase; wrapMode: Text.Wrap; maximumLineCount: row.expanded ? 1000 : 6; elide: Text.ElideRight }
-        RowLayout {
-            Layout.fillWidth: true; Layout.topMargin: content.visible ? Tokens.space1 : 0; visible: row.voice !== null; spacing: Tokens.space3
-            VoiceClip { voice: row.voice || {} }
-            Label { Layout.fillWidth: true; visible: text !== ""; text: row.voice ? row.voice.text || "" : ""; font.pixelSize: Tokens.textSm; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted); elide: Text.ElideRight }
+        Label { id: content; Layout.fillWidth: true; visible: text !== ""; text: row.comment.content || ""; textFormat: Text.PlainText; font.pixelSize: Tokens.textBase; lineHeightMode: Text.FixedHeight; lineHeight: Tokens.lineBase; wrapMode: Text.Wrap; maximumLineCount: row.expanded ? 1000 : 6; elide: Text.ElideRight }
+        Loader {
+            Layout.fillWidth: true; Layout.topMargin: content.visible ? Tokens.space1 : 0
+            active: row.voice !== null; visible: active
+            sourceComponent: RowLayout {
+                spacing: Tokens.space3
+                VoiceClip { voice: row.voice || {} }
+                Label { Layout.fillWidth: true; visible: text !== ""; text: row.voice?.text || ""; font.pixelSize: Tokens.textSm; color: Qt.alpha(Kirigami.Theme.textColor, Tokens.muted); elide: Text.ElideRight }
+            }
         }
         Row {
             spacing: Tokens.space4; visible: content.truncated || row.expanded || (row.comment.replyCount || 0) > 0

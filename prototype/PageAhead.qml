@@ -4,6 +4,7 @@ QtObject {
     id: ahead
     required property Flickable view
     required property var paging
+    property real lookahead: ahead.view.height
     signal requested()
 
     property string requestedKey: ""
@@ -13,7 +14,7 @@ QtObject {
         return (p.key ?? p.userId ?? p.owner) + ":" + p.next;
     }
     readonly property bool nearEnd: ahead.view.visible && ahead.view.height > 0 && ahead.view.contentHeight > 0
-                                    && ahead.view.contentY + 2 * ahead.view.height >= ahead.view.originY + ahead.view.contentHeight
+                                    && ahead.view.contentY + ahead.view.height + ahead.lookahead >= ahead.view.originY + ahead.view.contentHeight
     function check() {
         if (!ahead.nearEnd || !ahead.nextKey || ahead.nextKey === ahead.requestedKey) return;
         ahead.requestedKey = ahead.nextKey;

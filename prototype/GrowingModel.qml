@@ -12,11 +12,11 @@ QtObject {
     readonly property var _fallbackModel: growing._liveModel ? null : growing._fallbackComponent.createObject(growing)
     readonly property var model: growing._liveModel || growing._fallbackModel
 
-    function _sync() {
+    function sync() {
         const vals = growing.values || [], nextLen = vals.length, prevLen = growing._lastLen;
         if (vals === growing._lastVals && nextLen === prevLen) return;
-        let prefixLen = 0;
-        if (prevLen > 0 && nextLen >= prevLen) {
+        let prefixLen = vals === growing._lastVals && nextLen > prevLen ? prevLen : 0;
+        if (prefixLen === 0 && prevLen > 0 && nextLen >= prevLen) {
             let isPrefix = true;
             for (let i = 0; i < prevLen; i++)
                 if (growing.keyOf(vals[i]) !== growing.keyOf(growing._lastVals[i])) { isPrefix = false; break; }
@@ -33,6 +33,6 @@ QtObject {
         }
         growing._lastVals = vals; growing._lastLen = nextLen;
     }
-    onValuesChanged: growing._sync()
-    Component.onCompleted: growing._sync()
+    onValuesChanged: growing.sync()
+    Component.onCompleted: growing.sync()
 }

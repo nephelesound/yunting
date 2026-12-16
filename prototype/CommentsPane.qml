@@ -16,17 +16,34 @@ ListView {
     readonly property var hot: pane.thread && pane.active ? Source.hotComments(pane.thread) : ({ loaded: false, items: [], total: 0 })
     readonly property var latest: pane.thread && pane.active ? Source.latestFor(pane.thread) : null
     readonly property var hotShown: pane.hot.items.slice(0, 3)
-    readonly property var latestItems: pane.latest ? pane.latest.items : []
-    readonly property var rows: {
-        if (pane.hotShown.length === 0) return pane.latestItems;
-        const hotKeys = {}; for (const c of pane.hotShown) hotKeys[pane.key(c)] = true;
-        return pane.hotShown.concat(pane.latestItems.filter(c => !hotKeys[pane.key(c)]));
+    property var rows: []
+    property var renderedItems: null
+    property int renderedCount: 0
+    function syncRows(reset) {
+        const items = pane.latest ? pane.latest.items : null;
+        reset = reset || items !== pane.renderedItems;
+        if (!reset && (!items || items.length === pane.renderedCount)) return;
+        const rows = reset ? pane.hotShown.slice() : pane.rows;
+        const hotKeys = new Set(pane.hotShown.map(pane.key));
+        if (items) {
+            for (let i = reset ? 0 : pane.renderedCount; i < items.length; ++i)
+                if (!hotKeys.has(pane.key(items[i]))) rows.push(items[i]);
+        }
+        pane.renderedItems = items;
+        pane.renderedCount = items ? items.length : 0;
+        if (reset) pane.rows = rows;
+        else rowsFeed.sync();
     }
+    onHotShownChanged: pane.syncRows(true)
     readonly property bool hotLoaded: Boolean(pane.hot) && pane.hot.loaded
 
     function start() { if (pane.thread && pane.active && pane.latest === null && pane.hotLoaded) Source.moreComments(pane.thread); }
     onActiveChanged: pane.start(); onThreadChanged: { pane.openThread = 0; pane.start(); }
-    onHotLoadedChanged: pane.start(); onLatestChanged: if (pane.latest === null) Qt.callLater(pane.start)
+    onHotLoadedChanged: pane.start()
+    onLatestChanged: {
+        pane.syncRows(false);
+        if (pane.latest === null) Qt.callLater(pane.start);
+    }
     Component.onCompleted: pane.start()
 
     function toggleThread(commentId) {
@@ -41,7 +58,14 @@ ListView {
     model: rowsFeed.model; ScrollBar.vertical: AppScrollBar {}
     GrowingModel { id: rowsFeed; values: pane.rows; keyOf: c => c.id || pane.key(c) }
     WheelScroll { flickable: pane }
-    PageAhead { view: pane; paging: pane.latest; onRequested: Source.moreComments(pane.thread) }
+    PageAhead {
+        view: pane; paging: pane.latest
+        // 评论行高度不一。开始滚动后，按上一页的条数和平均行高提前一页取数。
+        lookahead: pane.count > 0 && pane.contentY > pane.originY && pane.latest?.pageSize
+                   ? Math.max(pane.height, pane.latest.pageSize * pane.contentHeight / pane.count + pane.cacheBuffer)
+                   : pane.height
+        onRequested: Source.moreComments(pane.thread)
+    }
 
     footer: PagingFooter { width: ListView.view.width - pane.pendantRoom - Tokens.space4; paging: pane.latest; loadingText: "正在取回更多评论…"; doneText: "没有更多评论了"; onRetryRequested: Source.moreComments(pane.thread) }
 

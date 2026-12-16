@@ -428,10 +428,9 @@ void Store::requestCommentPageFor(const QString &key, const QString &threadId, d
     if (!(ownerId > 0) || offset < 0) return;
     const quint64 token = m_requests.begin(slot);
     auto fetch = [this, threadId, ownerId, ownerKey, offset](QueryCache::Done done) {
-        const auto nextFn = std::make_shared<std::function<void(int, const QString &)>>();
-        *nextFn = [this, threadId, ownerId, ownerKey, offset, done, nextFn](int pageOffset, const QString &cursor) {
+        const auto fetchPage = [this, threadId, ownerId, ownerKey, offset, done](auto self, int pageOffset, const QString &cursor) -> void {
             m_client->get(QStringLiteral("api/v2/resource/comments"), commentPageQuery(threadId, pageOffset, cursor),
-                          m_client->hasMusicU(), [this, threadId, ownerId, ownerKey, offset, done, nextFn, pageOffset](const QJsonDocument &doc, bool ok) {
+                          m_client->hasMusicU(), [this, threadId, ownerId, ownerKey, offset, done, self, pageOffset](const QJsonDocument &doc, bool ok) {
                 const QJsonObject resp = body(doc);
                 const auto parsed = (ok && resp.value("code").toInt() == 200) ? sdk::parseCommentPage(resp) : sdk::Result<sdk::CommentPage>{};
                 if (!parsed) return done({}, false);
@@ -439,10 +438,10 @@ void Store::requestCommentPageFor(const QString &key, const QString &threadId, d
                 if (pageOffset != offset) {
                     if (comments.isEmpty()) return done({}, false);
                     if (offset < pageOffset + int(comments.size()))
-                        return (*nextFn)(offset, QString::number(comments.at(offset - pageOffset - 1).time));
+                        return self(self, offset, QString::number(comments.at(offset - pageOffset - 1).time));
                     const QString next = parsed.value->cursor;
                     if (next.isEmpty()) done({}, false);
-                    else (*nextFn)(pageOffset + int(comments.size()), next);
+                    else self(self, pageOffset + int(comments.size()), next);
                     return;
                 }
                 const QVariantList items = mapList(comments, commentToVariantMap);
@@ -454,7 +453,7 @@ void Store::requestCommentPageFor(const QString &key, const QString &threadId, d
             });
         };
         const QString cursor = offset > 0 ? m_cache.peek(commentCursorKey(threadId, offset)).toString() : QString();
-        (*nextFn)(cursor.isEmpty() ? 0 : offset, cursor);
+        fetchPage(fetchPage, cursor.isEmpty() ? 0 : offset, cursor);
     };
     auto deliver = [this, token, slot](const QVariant &page) { if (m_requests.current(slot, token)) put(slot.toUtf8().constData(), page, false); };
     if (m_client->hasMusicU()) m_cache.refresh(key, fetch, deliver);

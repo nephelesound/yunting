@@ -268,11 +268,11 @@ ScreenFrame {
         }
         PaneEmpty {
             id: commentsEmpty
-            readonly property bool waiting: page.pane === "comments" && commentList.rows.length === 0 && Source.live && page.track !== null
+            readonly property bool waiting: page.pane === "comments" && commentList.count === 0 && Source.live && page.track !== null
             property bool timedOut: false
             onWaitingChanged: { commentsEmpty.timedOut = false; if (commentsEmpty.waiting) commentsTimeout.restart(); }
             Timer { id: commentsTimeout; interval: 10000; onTriggered: commentsEmpty.timedOut = commentsEmpty.waiting }
-            canRetry: commentsEmpty.timedOut; visible: page.pane === "comments" && commentList.rows.length === 0
+            canRetry: commentsEmpty.timedOut; visible: page.pane === "comments" && commentList.count === 0
             text: !page.track ? "还没有在播放的歌" : !Source.live ? "暂无评论" : commentsEmpty.timedOut ? "没取到评论，点此重试" : "正在取回评论…"
             onRetryTriggered: { commentsEmpty.timedOut = false; commentsTimeout.restart(); Source.retryKey("comments:" + page.track.id); }
         }

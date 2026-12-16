@@ -63,6 +63,24 @@ Item {
             const artists = count("artist:4242"), users = count("user:4343"); wait(300);
             compare(count("artist:4242"), artists); compare(count("user:4343"), users); verify(artists <= 2 && users <= 2 && reader.artist.failed);
         }
+        function test_scrollingCommentsPrefetchesOnePageWhilePreviousRowsRemain() {
+            store.failRequests = false;
+            const songId = 4242, saved = Source.latestComments.song;
+            store.data = Object.assign({}, store.data, { comments: { songId, total: 1000, items: [] } });
+            const items = Array.from({ length: 40 }, (_, i) => ({ id: i + 1, user: "听众", time: i, content: "评论" + i }));
+            try {
+                Source.setLatest("song", { owner: songId, items, next: 40, pageSize: 20, total: 1000, loading: false, more: true });
+                const pane = createTemporaryObject(commentsComponent, root, { thread: Source.commentThread("song", songId) });
+                const key = "comments:" + songId + ":40";
+                tryVerify(() => pane.contentHeight > 4 * pane.height);
+                wait(30); compare(count(key), 0);
+                pane.positionViewAtIndex(25, ListView.Beginning);
+                tryVerify(() => pane.latest.loading);
+                tryVerify(() => count(key) === 1);
+                verify(pane.originY + pane.contentHeight - pane.contentY > 2 * pane.height, [pane.originY, pane.contentHeight, pane.contentY].join(", "));
+                pane.positionViewAtEnd(); wait(50); compare(count(key), 1);
+            } finally { Source.setLatest("song", saved); }
+        }
         function test_openCommentsRestartAfterAccountSwitch() {
             const songId = Source.d.comments.songId, pane = createTemporaryObject(commentsComponent, root, { thread: Source.commentThread("song", songId) });
             tryVerify(() => pane.latest !== null); wait(100);
