@@ -175,7 +175,10 @@ Kirigami.ApplicationWindow {
     readonly property var currentTrack: playback.current
     readonly property var queue: playback.queue
     readonly property real currentTrackId: root.currentTrack ? root.currentTrack.id : 0
-    onCurrentTrackIdChanged: if (root.currentTrackId > 0) Source.need("lyricsNew:" + root.currentTrackId)
+    onCurrentTrackIdChanged: {
+        coverFlight.cancel();
+        if (root.currentTrackId > 0) Source.need("lyricsNew:" + root.currentTrackId);
+    }
 
     Loader { active: root.backend !== null; sourceComponent: SessionState { window: root; player: playback } }
 
@@ -578,17 +581,17 @@ Kirigami.ApplicationWindow {
     }
 
     function sceneRect(item) {
-        if (!item || !item.visible) return { x: 0, y: 0, width: 0, height: 0 };
-        const p = item.mapToItem(null, 0, 0); return { x: p.x, y: p.y, width: item.width, height: item.height };
+        if (!item || !item.visible) return Qt.rect(0, 0, 0, 0);
+        return item.mapToItem(coverFlight, Qt.rect(0, 0, item.width, item.height));
     }
     function toggleNowPlaying() {
         const cover = root.currentTrack ? Source.sized(root.currentTrack.cover, 560) : "";
         if (root.page === "nowplaying") {
             const view = root.nowPlayingView(), from = root.sceneRect(view ? view.coverItem : null);
-            root.goBack(); coverFlight.fly(cover, from, root.sceneRect(playerBar.coverItem), null); return;
+            root.goBack(); coverFlight.fly(cover, from, playerBar.coverItem); return;
         }
         const from = root.sceneRect(playerBar.coverItem); root.open("nowplaying");
-        flightWait.source = cover; flightWait.from = from; flightWait.tries = 0; flightWait.restart();
+        coverFlight.fly(cover, from, root.nowPlayingView()?.coverItem);
     }
     function openComments() {
         if (!root.currentTrack) return;
@@ -606,20 +609,9 @@ Kirigami.ApplicationWindow {
             const page = root.nowPlayingView();
             console.warn(logUi, "cover flight from", JSON.stringify(root.sceneRect(playerBar.coverItem)),
                          "to", JSON.stringify(root.sceneRect(page ? page.coverItem : null)),
-                         "cover shown:", page !== null && !page.coverHidden, "tries:", flightWait.tries);
+                         "cover shown:", page !== null && !page.coverHidden);
         }
     }
-    Timer {
-        id: flightWait; property string source; property var from; property int tries; interval: 16; repeat: true
-        onTriggered: {
-            const page = root.nowPlayingView(); if (!page) return flightWait.stop();
-            page.coverHidden = true; const to = root.sceneRect(page.coverItem);
-            if (to.width > 0 || ++flightWait.tries >= 10) {
-                flightWait.stop(); coverFlight.fly(flightWait.source, flightWait.from, to, () => page.coverHidden = false);
-            }
-        }
-    }
-
     property bool desktopLyricsShown: false
     Binding { when: root.backend !== null && root.backend.tray !== undefined; target: root.backend ? root.backend.tray : null; property: "desktopLyricsShown"; value: root.desktopLyricsShown }
     Binding { when: root.backend !== null && root.backend.tray !== undefined; target: root.backend ? root.backend.tray : null; property: "desktopLyricsLocked"; value: desktopLyrics.locked }
@@ -716,6 +708,7 @@ Kirigami.ApplicationWindow {
                                     saved: savedPage, nowplaying: nowPlayingPage, mv: mvPage, user: userPage, inbox: inboxPage })
     onPageChanged: root.showPage()
     function showPage() {
+        coverFlight.cancel();
         const params = {};
         if (root.page === "list") params.listKey = root.listKey;
         else if (root.page === "artist") params.artistId = Number(root.listKey.slice(7));
@@ -868,6 +861,7 @@ Kirigami.ApplicationWindow {
         id: nowPlayingPage
         NowPlayingPage {
             pane: root.nowPlayingPane; timeline: lyrics
+            coverHidden: coverFlight.destination === coverItem
             loggedIn: root.loggedIn; parentText: root.parentName; onLeaveRequested: root.goBack(); onLoginRequested: root.requestLogin()
             onSeekRequested: seconds => { playback.engine.seek(seconds); if (!playback.engine.playing) playback.engine.playing = true; }
         }

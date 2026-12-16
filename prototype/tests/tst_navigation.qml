@@ -26,6 +26,28 @@ Item {
             return null;
         }
 
+        function test_coverReturnsAfterInterruptedTransition() {
+            const window = makeWindow({ fixture: "worst" });
+            tryVerify(() => window.visible && window.footer.coverItem.width > 0);
+            const track = Object.assign({}, window.currentTrack, { cover: Qt.resolvedUrl("../icons/heart-filled.svg").toString() });
+            window.play([track], 0, "test");
+            window.toggleNowPlaying();
+            if (Tokens.motionBase > 0) verify(window.nowPlayingView().coverHidden);
+            window.toggleNowPlaying();
+            compare(window.page, "home");
+            window.toggleNowPlaying();
+            const page = window.nowPlayingView();
+            tryCompare(page, "coverHidden", false);
+            compare(page.coverItem.opacity, 1);
+            window.toggleNowPlaying();
+            window.toggleNowPlaying();
+            const next = window.nowPlayingView();
+            if (Tokens.motionBase > 0) verify(next.coverHidden);
+            window.play([Object.assign({}, track, { id: 904 })], 0, "test");
+            verify(!next.coverHidden);
+            compare(next.coverItem.opacity, 1);
+            window.close();
+        }
         function test_fullscreenReturnsToTheSameLyricsPage() {
             const window = makeWindow({ fixture: "worst" });
             window.open("nowplaying");

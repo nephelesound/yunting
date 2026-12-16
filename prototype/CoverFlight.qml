@@ -3,25 +3,50 @@ import QtQuick
 
 Item {
     id: flight
-    property var landed: null
+    property Item destination: null
+    property rect origin
 
-    function fly(source, from, to, landed) {
-        if (!source || from.width <= 0 || to.width <= 0) { if (landed) landed(); return; }
-        flight.landed = landed || null;
-        cover.x = to.x; cover.y = to.y; cover.width = to.width; cover.height = to.height; cover.source = source;
-        shift.x = from.x - to.x + (from.width - to.width) / 2; shift.y = from.y - to.y + (from.height - to.height) / 2;
-        zoom.xScale = from.width / to.width; zoom.yScale = from.height / to.height;
-        cover.visible = true; run.restart();
+    function cancel() {
+        layoutWait.stop();
+        run.stop();
+        flight.destination = null;
+    }
+    function fly(source, from, target) {
+        flight.cancel();
+        if (!source || from.width <= 0 || !target || Tokens.motionBase <= 0) return;
+        cover.source = source;
+        flight.origin = from;
+        flight.destination = target;
+        flight.startWhenReady();
     }
 
+    // 新页面入栈时布局可能还没完成，已有尺寸就直接启动转场。
+    function startWhenReady() {
+        const target = flight.destination;
+        if (!target) return flight.cancel();
+        if (!target.visible || target.width <= 0 || target.height <= 0) {
+            if (!layoutWait.running) layoutWait.start();
+            else if (layoutWait.currentFrame >= 10) flight.cancel();
+            return;
+        }
+        layoutWait.stop();
+        const to = target.mapToItem(flight, 0, 0);
+        cover.width = Math.max(flight.origin.width, target.width);
+        moveX.from = flight.origin.x; moveX.to = to.x;
+        moveY.from = flight.origin.y; moveY.to = to.y;
+        zoom.from = flight.origin.width / cover.width; zoom.to = target.width / cover.width;
+        run.start();
+    }
+    FrameAnimation { id: layoutWait; onTriggered: flight.startWhenReady() }
     Cover {
-        id: cover; visible: false; pixelSize: 560
-        transform: [Scale { id: zoom; origin.x: cover.width / 2; origin.y: cover.height / 2 }, Translate { id: shift }]
+        id: cover; visible: run.running; pixelSize: 560
+        height: width; transformOrigin: Item.TopLeft
     }
     ParallelAnimation {
         id: run
-        NumberAnimation { target: shift; properties: "x,y"; to: 0; duration: Tokens.motionBase; easing.type: Easing.BezierSpline; easing.bezierCurve: Tokens.easeOut }
-        NumberAnimation { target: zoom; properties: "xScale,yScale"; to: 1; duration: Tokens.motionBase; easing.type: Easing.BezierSpline; easing.bezierCurve: Tokens.easeOut }
-        onFinished: { cover.visible = false; if (flight.landed) flight.landed(); flight.landed = null; }
+        XAnimator { id: moveX; target: cover; duration: Tokens.motionBase; easing.type: Easing.BezierSpline; easing.bezierCurve: Tokens.easeOut }
+        YAnimator { id: moveY; target: cover; duration: Tokens.motionBase; easing.type: Easing.BezierSpline; easing.bezierCurve: Tokens.easeOut }
+        ScaleAnimator { id: zoom; target: cover; duration: Tokens.motionBase; easing.type: Easing.BezierSpline; easing.bezierCurve: Tokens.easeOut }
+        onFinished: flight.destination = null
     }
 }
