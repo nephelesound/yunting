@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.58" date="2026-12-17">
+      <description>
+        <p>Fixed distortion when boosting multiple equalizer bands. Peak limiting also covers bass boost and stereo widening.</p>
+        <p xml:lang="zh_CN">修复同时调高多个均衡器频段时的爆音和失真。低音和空间感叠加后的峰值也会受到限制。</p>
+      </description>
+    </release>
     <release version="0.6.57" date="2026-12-16">
       <description>
         <p>Individual mouse wheel steps accelerate and settle more smoothly. Comments, playlists and profiles use native font rendering to reduce stalls when new characters appear.</p>
