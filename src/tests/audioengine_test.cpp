@@ -2,12 +2,15 @@
 #include "../ncmclient.h"
 #include "test_http.h"
 
+#include <MpvController>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUrl>
 #include <algorithm>
+#include <cmath>
+#include <numbers>
 
 using namespace ncm::test;
 
@@ -169,6 +172,61 @@ private slots:
         audio.setTrack(QVariantMap{{"id", 4.0}, {"dur", 3.0}}); audio.setPlaying(true);
         QVERIFY2(waitUntil([&] { return failed.count() > 0; }, 8000), "missing file did not fail");
         QVERIFY(failed.takeFirst().at(0) == "暂时无法播放这首歌" && !audio.playing());
+    }
+
+    void boostedEqPreservesSineWave()
+    {
+        constexpr int rate = 48000;
+        constexpr double step = 2 * std::numbers::pi * 1000 / rate;
+        QFile input(m_dir.filePath("tone.raw")), output(m_dir.filePath("filtered.raw"));
+        QVERIFY(input.open(QIODevice::WriteOnly));
+        QDataStream pcm(&input);
+        pcm.setByteOrder(QDataStream::LittleEndian);
+        for (int i = 0; i < rate; ++i) {
+            const auto sample = qint16(24000 * std::sin(i * step));
+            pcm << sample << qint16(-sample);
+        }
+        input.close();
+
+        {
+            NcmClient client(nullptr, false);
+            AudioEngine audio(&client);
+            auto *mpv = audio.findChild<MpvController *>();
+            QVERIFY(mpv);
+            QCOMPARE(mpv->setProperty("demuxer", "rawaudio"), 0);
+            QCOMPARE(mpv->setProperty("demuxer-rawaudio-rate", rate), 0);
+            QCOMPARE(mpv->setProperty("ao", "pcm"), 0);
+            QCOMPARE(mpv->setProperty("ao-pcm-file", output.fileName()), 0);
+            QCOMPARE(mpv->setProperty("ao-pcm-waveheader", false), 0);
+            QCOMPARE(mpv->setProperty("audio-format", "float"), 0);
+            audio.setLocalFiles([&](qint64) { return input.fileName(); });
+            audio.setVolume(1);
+            for (int band = 0; band < 10; ++band) audio.setEqGain(band, 12);
+            QSignalSpy finished(&audio, &AudioEngine::finished);
+            audio.setTrack({{"id", 1.0}});
+            audio.setPlaying(true);
+            QVERIFY(waitUntil([&] { return !finished.isEmpty(); }));
+        }
+
+        QVERIFY(output.open(QIODevice::ReadOnly));
+        QCOMPARE(output.size(), qint64(rate * 2 * sizeof(float)));
+        QDataStream samples(&output);
+        samples.setByteOrder(QDataStream::LittleEndian);
+        samples.setFloatingPointPrecision(QDataStream::SinglePrecision);
+        double sine = 0, cosine = 0, energy = 0;
+        for (int i = 0; i < rate; ++i) {
+            float left, right;
+            samples >> left >> right;
+            QVERIFY(std::abs(left) <= 1 && std::abs(right) <= 1);
+            if (i < rate / 2) continue;
+            sine += left * std::sin(i * step);
+            cosine += left * std::cos(i * step);
+            energy += left * left;
+        }
+        // 滤波会改变相位。用正弦和余弦投影检查稳态输出的基频能量，削波会产生谐波。
+        const double fundamental = 2 * (sine * sine + cosine * cosine) / (rate / 2);
+        QVERIFY(fundamental > 0.99 * energy);
+        QVERIFY(energy > 0.4 * (rate / 2));
     }
 
     void eqChangeDuringPlaybackKeepsPlaying()

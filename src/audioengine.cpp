@@ -43,13 +43,14 @@ bool readDouble(MpvController *c, const char *name, double *out)
 // 10-band EQ + 120Hz low-shelf + M/S width; threads=1 via lavfi AVOption o=[...] avoids per-core filter threads.
 QString filterSpec(const QVariantList &gains, double bassBoost, double stereoWidth)
 {
-    QString graph;
+    // 整数音源会在每一段增益后削波，必须先转浮点，再在空间感处理后统一限幅。
+    QString graph = QStringLiteral("aformat=sample_fmts=dblp");
     for (int band = 0; band < 10; ++band) {
-        if (band > 0) graph += QLatin1Char(',');
-        graph += QStringLiteral("equalizer@b%1=f=%2:width_type=q:width=1.2:gain=%3").arg(band).arg(kEqFreqs[band]).arg(numFmt(gains.value(band).toDouble()));
+        graph += QStringLiteral(",equalizer@b%1=f=%2:width_type=q:width=1.2:gain=%3").arg(band).arg(kEqFreqs[band]).arg(numFmt(gains.value(band).toDouble()));
     }
     graph += QStringLiteral(",bass@bass=f=120:width_type=q:width=0.70710678:gain=%1").arg(numFmt(bassBoost));
     graph += QStringLiteral(",extrastereo@width=m=%1:c=0").arg(numFmt(stereoWidth));
+    graph += QStringLiteral(",alimiter=attack=20:release=200:latency=1");
     return QStringLiteral("@eq:lavfi=[%1]:o=[threads=1]").arg(graph);
 }
 } // namespace
