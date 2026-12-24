@@ -76,6 +76,12 @@
   </screenshots>
   <!-- 只留最近几版；完整历史在 CHANGELOG.md -->
   <releases>
+    <release version="0.6.59" date="2026-12-24">
+      <description>
+        <p>Proactively renew login cookies every 24 hours, on startup, and after system resume, while guarding renewed MUSIC_U values against stale responses and verifying 301 replies before expiring browser cookies. Surface session expiry clearly with a warning banner, actionable re-login prompts, and playback URL failure details.</p>
+        <p xml:lang="zh_CN">在启动、系统唤醒及运行期间每 24 小时主动续期登录态，防止旧响应回滚新的 MUSIC_U，并在主动续期返回 301 时先校验账号有效性。播放或动态封面遇到登录过期时立即在页面顶部横幅和提示条中明确引导重新登录，并记录播放地址为空的详细原因。</p>
+      </description>
+    </release>
     <release version="0.6.58" date="2026-12-17">
       <description>
         <p>Fixed distortion when boosting multiple equalizer bands. Peak limiting also covers bass boost and stereo widening.</p>
