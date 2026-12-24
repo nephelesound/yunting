@@ -443,6 +443,24 @@ void Store::requestFinished(bool ok, bool networkFailure)
 
 void Store::setOnline(bool online) { if (m_online != online) { m_online = online; emit onlineChanged(); } }
 void Store::setSessionExpired(bool expired) { if (m_sessionExpired != expired) { m_sessionExpired = expired; emit sessionExpiredChanged(); } }
+void Store::markSessionExpired() { setSessionExpired(true); }
+
+void Store::verifySession()
+{
+    if (!m_client->hasMusicU() || m_sessionExpired || m_verifyInFlight) return;
+    const QDateTime now = m_clock();
+    if (m_verifyTriedAt.isValid() && m_verifyTriedAt.secsTo(now) < 30) return;
+    m_verifyTriedAt = now;
+    m_verifyInFlight = true;
+    fetchAlways(QStringLiteral("api/nuser/account/get"), {}, true, [this](const QJsonDocument &doc, bool ok) {
+        m_verifyInFlight = false;
+        if (!ok) return;
+        const int code = doc.object().value(QStringLiteral("code")).toInt(200);
+        if (code != 200 && code != 301) return;
+        const double uid = body(doc).value(QStringLiteral("profile")).toObject().value(QStringLiteral("userId")).toDouble();
+        if (uid <= 0) setSessionExpired(true);
+    });
+}
 
 QString Store::requestFailure(const QJsonDocument &doc, bool ok)
 {

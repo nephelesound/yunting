@@ -704,6 +704,7 @@ void Store::requestDynamicCover(double songId)
     if (!m_client->hasMusicU()) return put("dynamicCover", empty, false);
     sdk::fetchDynamicCover(*m_client, qint64(songId), this, [this, songId, g, empty](sdk::Result<sdk::DynamicCover> result) {
         if (!g.ok()) return;
+        if (!result && result.error.kind == ncm::sdk::ErrorKind::Api && result.error.code == 301) setSessionExpired(true);
         put("dynamicCover", (!result || !result.value->available) ? empty
                 : QVariantMap{{"songId", songId}, {"url", result.value->url}, {"width", result.value->width}, {"height", result.value->height}}, false);
     });

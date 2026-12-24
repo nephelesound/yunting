@@ -106,8 +106,14 @@ Kirigami.ApplicationWindow {
         }
         function onFailed(reason) {
             console.warn(logUi, "playback failed:", root.currentTrack ? root.currentTrack.id : 0, reason);
-            root.fail(reason);
+            if (Source.sessionExpired) root.fail(reason, "重新登录", () => root.requestLogin());
+            else root.fail(reason);
         }
+    }
+    Connections {
+        target: root.backend ? root.backend.session : null
+        ignoreUnknownSignals: true
+        function onRefreshFailed(message) { root.fail(message, "重新登录", () => root.requestLogin()); }
     }
     Connections {
         target: Source
@@ -135,6 +141,7 @@ Kirigami.ApplicationWindow {
         onBlocked: (track, reason) => {
             if (reason === "paid") root.fail("「" + track.name + "」所在专辑需要单独购买");
             else if (reason === "unavailable") root.fail("「" + track.name + "」已下架或暂时没有版权，不能播放");
+            else if (Source.sessionExpired) root.fail("登录已过期，重新登录后可播放「" + track.name + "」", "重新登录", () => root.requestLogin());
             else if (root.loggedIn) root.fail("「" + track.name + "」是 VIP 曲目，开通会员后可播放");
             else root.fail("「" + track.name + "」是 VIP 曲目，登录后可播放", "扫码登录", () => root.requestLogin());
         }
@@ -238,7 +245,7 @@ Kirigami.ApplicationWindow {
         onListenInviteRequested: (userId, name) => root.inviteListenFriend(userId, name)
     }
 
-    LoginDialog { id: loginDialog; session: root.backend ? root.backend.session : simSession }
+    LoginDialog { id: loginDialog; objectName: "loginDialog"; session: root.backend ? root.backend.session : simSession }
     ShareDialog { id: shareDialog; objectName: "shareDialog" }
 
     TrackMenu {

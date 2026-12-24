@@ -179,6 +179,8 @@ public:
 public slots:
     void notePlayed(const QVariantMap &track);
     void waitForInitial();
+    void markSessionExpired();
+    void verifySession();
 
 signals:
     void dataChanged();
@@ -397,10 +399,10 @@ private:
     QSet<double> m_userPendantInFlight, m_likedIdSet, m_likeTouched;
     QSet<QString> m_refilling;
     QVariantMap m_similarSeed;
-    bool m_similarFired = false, m_online = true, m_sessionExpired = false, m_refreshOwed = false;
+    bool m_similarFired = false, m_online = true, m_sessionExpired = false, m_refreshOwed = false, m_verifyInFlight = false;
     double m_heartSeedId = 0, m_accountUid = 0, m_likedCount = 0;
     QDate m_dailyDay;
-    QDateTime m_dailyTriedAt;
+    QDateTime m_dailyTriedAt, m_verifyTriedAt;
     QNetworkInformation *m_netInfo = nullptr;
     QueryCache m_cache;
     RequestLedger m_requests;

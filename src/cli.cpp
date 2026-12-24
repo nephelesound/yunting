@@ -475,8 +475,13 @@ int runGui(const CommandLine &cli, QApplication &app, Backend &backend)
     ImageCacheFactory imageCache(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/images");
     engine.setNetworkAccessManagerFactory(&imageCache);
     LayerShellHelper layerShell; ClipboardHelper clipboard; VoicePlayer voice; SystemSleep sleep;
+    QObject::connect(&audio, &AudioEngine::sessionExpired, &store, &Store::markSessionExpired);
+    QObject::connect(&audio, &AudioEngine::authCheckNeeded, &store, &Store::verifySession);
     QObject::connect(&sleep, &SystemSleep::aboutToSleep, &audio, [&audio, &voice] { audio.pauseForSleep(); voice.stop(); });
-    QObject::connect(&sleep, &SystemSleep::resumed, &audio, [&audio, &voice] { audio.recoverAfterSleep(); voice.recoverAfterSleep(); });
+    QObject::connect(&sleep, &SystemSleep::resumed, &audio, [&audio, &voice, &session] {
+        audio.recoverAfterSleep(); voice.recoverAfterSleep(); session.checkRefresh();
+    });
+    session.startKeepAlive();
     Diagnostics diagnostics; diagnostics.traffic = [&client] { return client.trafficSummary(); };
     engine.setInitialProperties({{"backend", QVariantMap{
         {"links", QVariant::fromValue<QObject *>(&links)}, {"store", QVariant::fromValue<QObject *>(&store)},

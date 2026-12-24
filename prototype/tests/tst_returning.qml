@@ -44,5 +44,19 @@ Item {
             f.restoreView({ props: {}, y: 999999 }); verify(f.pendingY > 0);
             f.scroller.movementStarted(); compare(f.pendingY, -1); window.close();
         }
+        function test_expired_session_banner_is_visible_and_opens_login() {
+            const window = makeWindow();
+            window.simulateExpired = true;
+            const banner = findChild(frame(window), "sessionExpiredBanner");
+            verify(banner !== null);
+            tryVerify(() => banner.visible);
+            banner.actions[0].triggered();
+            const dialog = findChild(window, "loginDialog");
+            verify(dialog !== null);
+            tryVerify(() => dialog.opened);
+            dialog.close();
+            window.simulateExpired = false;
+            window.close();
+        }
     }
 }

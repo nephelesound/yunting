@@ -96,6 +96,8 @@ signals:
     void seeked();
     void finished();
     void failed(const QString &reason);
+    void sessionExpired();
+    void authCheckNeeded();
     void scrobbled(const QVariantMap &track);
 
 private:

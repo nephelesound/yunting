@@ -253,6 +253,33 @@ private slots:
         audio->setOutputDevice(QStringLiteral("auto")); QCOMPARE(audio->outputDevice(), QString());
         audio->setOutputDevice(QString()); QCOMPARE(audio->outputDevice(), QString());
     }
+
+    void playUrl301EmitsSessionExpired()
+    {
+        FakeHttpServer api; QVERIFY(api.listen(QHostAddress::LocalHost));
+        api.handler = [](const HttpRequest &, const FakeHttpServer::Responder &r) { r(200, "{\"code\":301}"); };
+        NcmClient client(nullptr, false); client.setApiBase(api.baseUrl());
+        AudioEngine audio(&client);
+        QSignalSpy failed(&audio, &AudioEngine::failed), expired(&audio, &AudioEngine::sessionExpired);
+        audio.setTrack(QVariantMap{{"id", 9.0}, {"dur", 3.0}}); audio.setPlaying(true);
+        QVERIFY(waitUntil([&] { return failed.count() == 1 && expired.count() == 1; }, 5000));
+        QCOMPARE(failed.first().at(0).toString(), QStringLiteral("登录已过期，请重新登录后播放"));
+    }
+
+    void vipEmptyUrlRequestsAuthCheck()
+    {
+        FakeHttpServer api; QVERIFY(api.listen(QHostAddress::LocalHost));
+        api.handler = [](const HttpRequest &, const FakeHttpServer::Responder &r) {
+            r(200, "{\"code\":200,\"data\":[{\"id\":10,\"code\":-110,\"fee\":1,\"url\":null}]}");
+        };
+        NcmClient client(nullptr, false); client.setApiBase(api.baseUrl());
+        client.replaceAuthCookies({{QStringLiteral("MUSIC_U"), QStringLiteral("token")}});
+        AudioEngine audio(&client);
+        QSignalSpy failed(&audio, &AudioEngine::failed), check(&audio, &AudioEngine::authCheckNeeded);
+        audio.setTrack(QVariantMap{{"id", 10.0}, {"dur", 3.0}}); audio.setPlaying(true);
+        QVERIFY(waitUntil([&] { return failed.count() == 1 && check.count() == 1; }, 5000));
+        QCOMPARE(failed.first().at(0).toString(), QStringLiteral("暂时无法播放这首歌"));
+    }
 };
 
 QTEST_GUILESS_MAIN(AudioEngineTest)

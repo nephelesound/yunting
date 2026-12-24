@@ -366,19 +366,37 @@ void AudioEngine::resolveUrl(double songId)
     m_client->queryWeapi("song/enhance/player/url/v1",
                          QJsonObject{{"ids", QStringLiteral("[%1]").arg(num(songId))}, {"level", level},
                                      {"encodeType", lossless ? QStringLiteral("flac") : QStringLiteral("mp3")}},
-                         true, [self, songId, cacheKey, level](const QJsonDocument &doc, bool ok) {
+                         true, [self, songId, cacheKey, level](const NcmClient::Response &response) {
         if (!self) return;
         self->m_urlRequests.remove(cacheKey);
-        const QJsonObject resp = body(doc);
-        const QJsonObject item = ok && resp.value("code").toInt() == 200 ? arr(resp, "data").at(0).toObject() : QJsonObject();
+        const QJsonObject resp = body(response.doc);
+        const int topCode = resp.value("code").toInt(200);
+        const QJsonObject item = response.ok && topCode == 200 ? arr(resp, "data").at(0).toObject() : QJsonObject();
         const QString url = item.value("url").toString();
+        const int itemCode = item.value("code").toInt(0);
+        const int fee = item.value("fee").toInt(-1);
         const NcmPlayedLevel played = ncmPlayedLevel(item, level);
         if (!url.isEmpty()) {
             const int expi = item.value("expi").toInt(1200);
             self->m_urls.insert(cacheKey, {url, played.level, played.bitrate, QDateTime::currentDateTimeUtc().addSecs(std::max(0, expi - 60))});
         }
         if (self->m_track.value("id").toDouble() != songId || level != self->effectiveLevel()) return;
-        if (url.isEmpty()) { self->m_failed = true; self->setPlaying(false); emit self->failed(QStringLiteral("暂时无法播放这首歌")); return; }
+        if (url.isEmpty()) {
+            qWarning().noquote() << "play url empty song=" << num(songId) << "level=" << level
+                                 << "http=" << response.httpStatus << "network=" << response.networkFailure
+                                 << "topCode=" << topCode << "itemCode=" << itemCode
+                                 << "fee=" << fee << "freeTrial=" << !item.value("freeTrialInfo").isNull();
+            self->m_failed = true; self->setPlaying(false);
+            if (NcmClient::failureOf(response) == NcmClient::Failure::SessionExpired) {
+                emit self->sessionExpired();
+                emit self->failed(QStringLiteral("登录已过期，请重新登录后播放"));
+                return;
+            }
+            if (self->m_client->hasMusicU() && topCode == 200 && itemCode == -110 && (fee == 1 || fee == 4))
+                emit self->authCheckNeeded();
+            emit self->failed(QStringLiteral("暂时无法播放这首歌"));
+            return;
+        }
         self->startSource(url, played.level, played.bitrate);
     });
 }

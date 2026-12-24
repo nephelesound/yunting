@@ -153,16 +153,17 @@ void NcmClient::keepSetCookies(QNetworkReply *reply, quint64 generation)
     if (!m_ready || generation != m_authGeneration) return;
     const auto cookies = reply->header(QNetworkRequest::SetCookieHeader).value<QList<QNetworkCookie>>();
     bool changed = false;
-    const auto take = [&](const char *wanted) {
+    const auto take = [&](const char *wanted, bool bumpGeneration) {
         for (const QNetworkCookie &c : cookies) {
             const QString val = QString::fromLatin1(c.value());
             if (c.name() == wanted && !val.isEmpty() && m_jar.value(QLatin1String(wanted)) != val) {
                 m_jar.insert(QLatin1String(wanted), val); changed = true;
+                if (bumpGeneration) ++m_authGeneration;
             }
         }
     };
-    take("MUSIC_U"); take("__csrf");
-    if (hasMusicU()) take("NMTID");
+    take("MUSIC_U", true); take("__csrf", false);
+    if (hasMusicU()) take("NMTID", false);
     if (changed) persistJar();
 }
 
@@ -258,6 +259,8 @@ QString NcmClient::cookieHeader(const QMap<QString, QString> &credentials, const
             header += (header.isEmpty() ? QString() : QLatin1String("; ")) + QLatin1String(name) + u'=' + v;
     const QString context = contextOverride.isEmpty() ? ncm::client::cookieContext() : contextOverride;
     if (!context.isEmpty()) header += (header.isEmpty() ? QString() : QStringLiteral("; ")) + context;
+    if (!credentials.value(QStringLiteral("MUSIC_U")).isEmpty())
+        header += (header.isEmpty() ? QString() : QStringLiteral("; ")) + QStringLiteral("__remember_me=true");
     return header;
 }
 

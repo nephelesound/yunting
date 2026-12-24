@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QSqlDatabase>
 #include <QSqlQuery>
@@ -1608,6 +1609,88 @@ private slots:
         QVariantList extended = initial; extended.append(QVariantMap{{"id", 4.0}, {"name", "夜曲"}, {"artist", "周杰伦"}});
         model.syncTracks(extended);
         QVERIFY(inserted.count() == 1 && reset.isEmpty() && model.count() == 4);
+    }
+
+    void proactiveRefreshRenewsAndGuardsStaleSetCookie()
+    {
+        QSettings().remove(QStringLiteral("session"));
+        QDateTime now = QDateTime::fromSecsSinceEpoch(1700000000, QTimeZone::utc());
+        int refreshCount = 0; QByteArray seenCookie; QTcpSocket *staleSock = nullptr;
+        m_api->socketHandler = [&](const FakeApi::Request &req, QTcpSocket *sock) {
+            if (req.path == "/weapi/login/token/refresh") {
+                ++refreshCount; seenCookie = req.header("cookie");
+                const QByteArray cookie = refreshCount == 1 ? "Set-Cookie: MUSIC_U=renewed-1; Path=/\r\n" : "Set-Cookie: MUSIC_U=renewed-2; Path=/\r\n";
+                FakeHttpServer::sendResponse(sock, 200, "{\"code\":200}", "application/json", cookie);
+            } else if (req.path == "/api/stale") {
+                staleSock = sock;
+            } else FakeHttpServer::sendResponse(sock, 200, "{\"code\":200}");
+        };
+        m_client->get(QStringLiteral("api/stale"), {}, true, [](const QJsonDocument &, bool) {});
+        QVERIFY(waitUntil([&] { return staleSock != nullptr; }));
+
+        Session s(m_client, m_store, nullptr, [&] { return now; });
+        QSignalSpy refreshed(&s, &Session::refreshed);
+        s.checkRefresh();
+        QVERIFY(waitUntil([&] { return refreshed.count() == 1; }));
+        QVERIFY(seenCookie.contains("__remember_me=true"));
+        QCOMPARE(m_client->cookieJar().value(QStringLiteral("MUSIC_U")), QStringLiteral("renewed-1"));
+
+        FakeHttpServer::sendResponse(staleSock, 200, "{\"code\":200}", "application/json", "Set-Cookie: MUSIC_U=stale-old; Path=/\r\n");
+        QTest::qWait(100);
+        QCOMPARE(m_client->cookieJar().value(QStringLiteral("MUSIC_U")), QStringLiteral("renewed-1"));
+
+        now = now.addSecs(23 * 3600);
+        s.checkRefresh();
+        QTest::qWait(100);
+        QCOMPARE(refreshCount, 1);
+
+        now = now.addSecs(2 * 3600);
+        s.checkRefresh();
+        QVERIFY(waitUntil([&] { return refreshed.count() == 2; }));
+        QCOMPARE(m_client->cookieJar().value(QStringLiteral("MUSIC_U")), QStringLiteral("renewed-2"));
+        m_api->socketHandler = {};
+        QSettings().remove(QStringLiteral("session"));
+    }
+
+    void proactiveRefreshVerifies301BeforeExpiring()
+    {
+        QSettings().remove(QStringLiteral("session"));
+        QDateTime now = QDateTime::fromSecsSinceEpoch(1700000000, QTimeZone::utc());
+        int refreshCount = 0; bool accountValid = true;
+        m_api->handler = [&](const FakeApi::Request &req, const FakeApi::Responder &r) {
+            if (req.path == "/weapi/login/token/refresh") { ++refreshCount; r(200, "{\"code\":301}"); }
+            else if (req.path == "/api/nuser/account/get") r(200, accountValid ? json(profileOk()) : QByteArrayLiteral("{\"code\":301}"));
+            else r(200, "{\"code\":200}");
+        };
+        Session s(m_client, m_store, nullptr, [&] { return now; });
+        QSignalSpy failed(&s, &Session::refreshFailed);
+        s.checkRefresh();
+        QTest::qWait(200);
+        QVERIFY(refreshCount == 1 && !m_store->sessionExpired() && failed.isEmpty());
+
+        // Still backed off for 24h after account check succeeded.
+        now = now.addSecs(23 * 3600);
+        s.checkRefresh();
+        QTest::qWait(100);
+        QCOMPARE(refreshCount, 1);
+
+        accountValid = false;
+        now = now.addSecs(2 * 3600);
+        s.checkRefresh();
+        QVERIFY(waitUntil([&] { return m_store->sessionExpired() && failed.count() == 1; }));
+        QTest::qWait(150);
+        QCOMPARE(refreshCount, 2); // No reactive retry loop after proactive 301 + dead account.
+        QSettings().remove(QStringLiteral("session"));
+    }
+
+    void dynamicCover301MarksSessionExpired()
+    {
+        servePath("/api/songplay/dynamic-cover", [](const FakeApi::Request &, const FakeApi::Responder &r) {
+            r(200, "{\"code\":301,\"message\":\"需要登录\"}");
+        });
+        QVERIFY(!m_store->sessionExpired());
+        m_store->request(QStringLiteral("dynamicCover:900099"));
+        QVERIFY(waitUntil([&] { return m_store->sessionExpired(); }));
     }
 };
 

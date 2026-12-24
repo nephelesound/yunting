@@ -77,6 +77,14 @@ Kirigami.Page {
             IconButton { Layout.rightMargin: -Tokens.space2; icon.source: Tokens.aboutIcon; text: "关于云听"; onClicked: Actions.openAbout() }
         }
 
+        Kirigami.InlineMessage {
+            objectName: "sessionExpiredBanner"
+            Layout.fillWidth: true; Layout.leftMargin: Tokens.pageMargin; Layout.rightMargin: Tokens.pageMargin
+            visible: Source.sessionExpired; type: Kirigami.MessageType.Warning
+            text: "登录已过期，VIP 曲目和个人数据暂时不可用，请重新登录"
+            actions: Kirigami.Action { text: "重新登录"; icon.name: "view-barcode-qr"; onTriggered: screen.loginRequested() }
+        }
+
         Item {
             Layout.fillWidth: true; Layout.fillHeight: true
             Item {

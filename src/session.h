@@ -1,9 +1,11 @@
 #pragma once
 // Session：扫码登录（prototype/LoginDialog.qml 消费）。状态机与 SimSession.qml 同接口：
 // idle → waiting →（scanned）→ done；取码失败 → error；等待超时 → expired；cancel() 从任何状态回 idle。
+#include <QDateTime>
 #include <QMap>
 #include <QObject>
 #include <QString>
+#include <functional>
 
 class NcmClient;
 class QTimer;
@@ -19,7 +21,7 @@ class Session : public QObject {
     // 两种 MUSIC_U 接口都认；切换后重新取码，二维码与轮询的 type 必须一致。
     Q_PROPERTY(QString loginMode READ loginMode WRITE setLoginMode NOTIFY loginModeChanged)
 public:
-    explicit Session(NcmClient *client, Store *store, QObject *parent = nullptr);
+    explicit Session(NcmClient *client, Store *store, QObject *parent = nullptr, std::function<QDateTime()> clock = {});
 
     QString state() const { return m_state; }
     QString qrContent() const { return m_qrContent; }
@@ -32,6 +34,9 @@ public:
     Q_INVOKABLE void cancel();
     // 用现有 MUSIC_U 刷新登录 cookie；成功后重拉首屏。会话过期时自动尝试一次。
     Q_INVOKABLE void refreshSession();
+    // 启动定期保活：每小时检查一次，距上次登录/续期超过 24 小时时自动静默续期。
+    Q_INVOKABLE void startKeepAlive();
+    Q_INVOKABLE void checkRefresh();
     // 网页端 Cookie 登录：粘贴整段 Cookie（MUSIC_U=…; __csrf=…）或只粘贴 MUSIC_U 的值。
     // 经账号接口校验，通过了才写进 jar：成功发 done 并重拉首屏，失败发 loginFailed。
     Q_INVOKABLE void loginWithCookie(const QString &raw);
@@ -48,6 +53,10 @@ private:
     void poll();
     void stopQr(bool clearQr = false);
     void setState(const QString &state);
+    void doRefresh(bool proactive);
+    void verifyAfterRefreshRejected(quint64 generation);
+    void recordRefreshedNow();
+    void clearRefreshState();
     // Cookie 登录的校验：api/nuser/account/get，拿到 profile 才写进 jar
     void checkCookie(const QMap<QString, QString> &credentials, quint64 generation);
 
@@ -59,7 +68,9 @@ private:
 
     NcmClient *m_client;
     Store *m_store;
+    std::function<QDateTime()> m_clock;
     QTimer *m_timer;
+    QTimer *m_keepAliveTimer;
     QString m_state = QStringLiteral("idle");
     QString m_qrContent;
     QString m_unikey;
@@ -68,6 +79,10 @@ private:
     quint64 m_generation = 0;   // start()/cancel() 递增；旧二维码的回包一律丢弃
     bool m_polling = false;     // 同一时间只允许一个轮询请求在途
     bool m_refreshing = false;
+    bool m_expiredRefreshAttempted = false;
     quint64 m_refreshGeneration = 0;
     quint64 m_cookieGeneration = 0;   // loginWithCookie 递增；旧校验的回包不能改状态
+    QDateTime m_lastRefreshedAt;
+    QDateTime m_lastAttemptAt;
+    qint64 m_retryBackoffSecs = 0;
 };
