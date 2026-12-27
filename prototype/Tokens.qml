@@ -46,6 +46,9 @@ QtObject {
     readonly property url queueIcon: Qt.resolvedUrl("icons/text-bullet-list-16-regular.svg")
     readonly property url miniIcon: Qt.resolvedUrl("icons/picture-in-picture-16-regular.svg")
     readonly property url aboutIcon: Qt.resolvedUrl("icons/info-16-regular.svg")
+    readonly property url repeatAllIcon: Qt.resolvedUrl("icons/arrow-repeat-all-16-regular.svg")
+    readonly property url repeatOneIcon: Qt.resolvedUrl("icons/arrow-repeat-1-16-regular.svg")
+    readonly property url shuffleIcon: Qt.resolvedUrl("icons/arrow-shuffle-16-regular.svg")
 
     readonly property int line: 1; readonly property int lineStrong: 2
     readonly property int pageMargin: space6; readonly property int hudHeight: height12 + 2 * space4

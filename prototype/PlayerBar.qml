@@ -16,9 +16,9 @@ Item {
     property bool desktopLyricsShown; property bool canListen; property bool listenBusy; property bool together; property string togetherText
     readonly property Item coverItem: coverButton
     readonly property var modes: [
-        { icon: "media-playlist-repeat-symbolic", text: "列表循环" },
-        { icon: "media-playlist-repeat-song-symbolic", text: "单曲循环" },
-        { icon: "media-playlist-shuffle-symbolic", text: "随机播放" },
+        { source: Tokens.repeatAllIcon, text: "列表循环" },
+        { source: Tokens.repeatOneIcon, text: "单曲循环" },
+        { source: Tokens.shuffleIcon, text: "随机播放" },
     ]
 
     signal playPauseRequested(); signal nextRequested(); signal previousRequested(); signal seekRequested(real seconds)
@@ -102,8 +102,8 @@ Item {
         RowLayout {
             id: transport; enabled: bar.active; anchors.centerIn: parent; spacing: Tokens.space4
             IconButton {
-                objectName: "playMode"; readonly property var shown: bar.heart ? ({ icon: "love-symbolic", text: "心动模式" }) : bar.modes[bar.mode]
-                icon.name: shown.icon; text: shown.text
+                objectName: "playMode"; readonly property var shown: bar.heart ? ({ name: "love-symbolic", text: "心动模式" }) : bar.modes[bar.mode]
+                icon.name: shown.name || ""; icon.source: shown.source || ""; text: shown.text
                 onClicked: bar.heart ? bar.heartRequested(false)
                     : (bar.heartAvailable && bar.mode === bar.modes.length - 1) ? bar.heartRequested(true)
                     : bar.modeRequested((bar.mode + 1) % bar.modes.length)

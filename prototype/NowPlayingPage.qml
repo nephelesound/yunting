@@ -64,7 +64,7 @@ ScreenFrame {
                 radius: pageCover.radius; color: "transparent"; opacity: dynamicCover.opacity
             }
         }
-        Facts { Layout.fillWidth: true; items: page.track ? [{ artists: Format.artistLinks(page.track) }, { label: page.track.album, albumId: page.track.albumId || 0 }] : [] }
+        Facts { objectName: "facts"; Layout.fillWidth: true; items: page.track ? [{ artists: Format.artistLinks(page.track) }, { label: page.track.album, albumId: page.track.albumId || 0 }] : [] }
     }
 
     Item {
