@@ -8,6 +8,7 @@ ListLabel {
     property string separator: " / "
     signal activated(int index)
 
+    readonly property bool hovered: area.containsMouse
     readonly property int hoveredPart: area.containsMouse ? link.partAt(area.mouseX) : -1
     readonly property string plainText: link.parts.map(p => p.text).join(link.separator)
 
