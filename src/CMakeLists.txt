@@ -110,7 +110,7 @@ file(GLOB _app_qml RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/../prototype"
     "${CMAKE_CURRENT_SOURCE_DIR}/../prototype/qmldir")
 list(FILTER _app_qml EXCLUDE REGEX "^(Snapshot\\.qml|Data\\.js|Personal\\.js|Anonymous\\.js|Fixtures\\.js)$")
 # qt_add_resources 的 FILES 接受绝对路径；RELATIVE 摘出的裸文件名会被qt_add_executable 误当源码解析
-list(TRANSFORM _app_qml REPLACE "^" "${CMAKE_CURRENT_SOURCE_DIR}/../prototype/")
+list(TRANSFORM _app_qml PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/../prototype/")
 
 qt_add_resources(yunting "app_qml"
     PREFIX "/qt/qml/org/nephelesound/yunting"
