@@ -62,5 +62,18 @@ Item {
             win.play([root.song(5), root.song(6)], 0); mouseClick(mode); mouseClick(mode); mouseClick(mode);
             compare(mode.text, "列表循环"); compare(heartRequests(store), []);
         }
+        function test_modeIconsAreDistinct() {
+            const store = createTemporaryObject(storeComponent, root), win = makeWindow(store), mode = findChild(win.footer, "playMode");
+            win.play([root.song(5), root.song(6)], 0);
+            tryVerify(() => mode.text === "列表循环" && mode.icon.name === "" && String(mode.icon.source) !== "");
+            const sources = [];
+            for (let i = 0; i < 3; ++i) {
+                compare(mode.icon.name, "");
+                sources.push(String(mode.icon.source));
+                mouseClick(mode);
+            }
+            compare(mode.text, "列表循环");
+            verify(sources[0] !== sources[1] && sources[1] !== sources[2] && sources[0] !== sources[2]);
+        }
     }
 }
